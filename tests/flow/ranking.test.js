@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { dirSeries, rankedSetups, participationSeries, isAligned, hasBos, alertable } = require('../../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, alertable } = require('../../research/flow/ranking');
 
 // A per-currency series: index-aligned ms / pp / confirmed-brick-direction arrays (what
 // computeCompareData builds from each index's continuous Renko). ms are arbitrary ascending.
@@ -211,6 +211,42 @@ test('participationSeries sums the gaps of only the pairs above +0.200 pp at eac
 
 test('participationSeries returns [] when there is no usable timeline', () => {
   assert.deepStrictEqual(participationSeries({}, 0.2), []);
+});
+
+test('movementSeries = 1h trailing mean of total currency velocity (Σ|ΔPP|)', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
+    USD: series(['down', 'down', 'down'], [0, -0.1, -0.2]),
+  };
+  const m = movementSeries(s, 4, 1800000);   // ms are 900000 apart (consecutive M15)
+  assert.strictEqual(m.length, 3);
+  assert.strictEqual(m[0].velocity, 0);                       // first bar: no prior → 0
+  assert.ok(Math.abs(m[1].velocity - 0.2) < 1e-9, '|0.1|+|-0.1|');
+  assert.ok(Math.abs(m[2].velocity - 0.3) < 1e-9, '|0.2|+|0.1|');
+  assert.ok(Math.abs(m[2].part - 0.25) < 1e-9, 'mean(0.2, 0.3)');
+});
+
+test('movementSeries skips an across-gap step (weekend/reopen jump is not movement)', () => {
+  const s = {
+    EUR: { ms: [0, 900000, 900000 + 10 * 86400000], pp: [0, 0.1, 5.0], dir: [null, null, null] },
+    USD: { ms: [0, 900000, 900000 + 10 * 86400000], pp: [0, -0.1, -5.0], dir: [null, null, null] },
+  };
+  const m = movementSeries(s, 4, 1800000);
+  assert.strictEqual(m[2].velocity, 0, 'the big gap-jump bar is not counted');
+  assert.ok(Math.abs(m[2].part - 0.2) < 1e-9, 'trailing mean uses only the in-session bar (0.2)');
+});
+
+test('movementByCurrency ranks currencies by 1h mean |ΔPP| and sums to the headline', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
+    USD: series(['down', 'down', 'down'], [0, -0.1, -0.2]),
+  };
+  const bd = movementByCurrency(s, 4, 1800000);
+  assert.strictEqual(bd[0].currency, 'EUR', 'EUR moved most');
+  assert.ok(Math.abs(bd[0].move - 0.15) < 1e-9, 'mean(|0.1|,|0.2|)');
+  assert.ok(Math.abs(bd[1].move - 0.10) < 1e-9, 'mean(|0.1|,|0.1|)');
+  const sum = bd.reduce((a, c) => a + c.move, 0);
+  assert.ok(Math.abs(sum - 0.25) < 1e-9, 'per-currency contributions sum to the participation value');
 });
 
 test('a pair is not alertable until its gap clears +0.200 pp', () => {

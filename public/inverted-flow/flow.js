@@ -396,21 +396,20 @@
   function renderParticipation(){
     var d=S.data; host.innerHTML='';
     if(!d||!d.ok||!d.series){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
-    var pts=d.series||[], cur=d.current||{sum:0,count:0,score:0};
-    var gapMin=(d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200';
-    var wDays=(d.meta&&d.meta.windowDays)||3;
+    var pts=d.series||[], cur=d.current||{part:0,velocity:0};
+    var wMin=(d.meta&&d.meta.winMins)||60, wDays=(d.meta&&d.meta.windowDays)||3;
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · avg gap per pair</h3>'
-      +'<div class="partnow"><span class="big'+(cur.score>0?' up':'')+'">'+(cur.score>=0?'+':'')+Number(cur.score||0).toFixed(3)+'&nbsp;pp</span>'
-      +'<span class="mut"> avg gap &nbsp;=&nbsp; Σ '+(cur.sum>=0?'+':'')+Number(cur.sum).toFixed(3)+'&nbsp;pp ÷ <b>'+cur.count+'</b> qualifying pair'+(cur.count===1?'':'s')+'</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · score = (sum of gaps) ÷ (number of qualifying pairs) = average gap per pair · each qualifying pair has an active setup with gap &gt; +'+gapMin+'&nbsp;pp · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · currency movement</h3>'
+      +'<div class="partnow"><span class="big'+(cur.part>0?' up':'')+'">'+Number(cur.part||0).toFixed(3)+'&nbsp;pp</span>'
+      +'<span class="mut"> participation &nbsp;=&nbsp; '+wMin+'-min mean of total currency movement per 15M bar</span></div>'
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · value = trailing '+wMin+'-min mean of Σ|ΔPP| across the 8 currencies (how much the market is moving) · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     if(pts.length<2){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough 15M snapshots in this window to plot.'; host.appendChild(nb); }
     else {
       var wrap=document.createElement('div'); wrap.className='partchart'; host.appendChild(wrap);
       var W=Math.max(320,(wrap.clientWidth||host.clientWidth||900)), H=360;
       var ML=58,MR=16,MT=20,MB=40;
-      var maxV=0; pts.forEach(function(p){ if(p.score>maxV)maxV=p.score; }); var maxY=Math.max(0.3,maxV*1.12);
+      var maxV=0; pts.forEach(function(p){ if(p.part>maxV)maxV=p.part; }); var maxY=Math.max(0.1,maxV*1.12);
       // ORDINAL x: points are equally spaced by index so the closed weekend (and any gap) collapses —
       // Friday's last snapshot sits flush against Monday's first, with no empty span between them.
       var n=pts.length, span=(W-ML-MR);
@@ -422,7 +421,7 @@
       // y gridlines + pp labels
       for(var gi=0;gi<=4;gi++){ var vy=maxY*gi/4, y=yAt(vy);
         g.push('<line x1="'+ML+'" y1="'+y.toFixed(1)+'" x2="'+(W-MR)+'" y2="'+y.toFixed(1)+'" stroke="var(--flow-axis)" stroke-opacity="'+(gi===0?0.5:0.16)+'"/>');
-        g.push('<text x="'+(ML-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--mut,#94a3b8)">'+(gi===0?'0':('+'+vy.toFixed(2)))+'</text>');
+        g.push('<text x="'+(ML-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--mut,#94a3b8)">'+(gi===0?'0':vy.toFixed(3))+'</text>');
       }
       // session separators wherever the EAT calendar day changes between adjacent points (handles the
       // Fri→Mon weekend jump too); a jump of more than a day gets a bolder "market closed" break.
@@ -434,12 +433,12 @@
       for(var ti=0;ti<=nT;ti++){ var idx=Math.round((n-1)*ti/nT), tx=xAt(idx);
         g.push('<text x="'+tx.toFixed(1)+'" y="'+(H-MB+16)+'" text-anchor="middle" font-size="10.5" fill="var(--mut,#94a3b8)">'+eatShort(pts[idx].ms)+'</text>'); }
       // area + line
-      var top=pts.map(function(p,i){return xAt(i).toFixed(1)+','+yAt(p.score).toFixed(1);});
+      var top=pts.map(function(p,i){return xAt(i).toFixed(1)+','+yAt(p.part).toFixed(1);});
       var area='M'+xAt(0).toFixed(1)+','+yAt(0).toFixed(1)+' L'+top.join(' L')+' L'+xAt(n-1).toFixed(1)+','+yAt(0).toFixed(1)+' Z';
       g.push('<path d="'+area+'" fill="var(--flow-up)" fill-opacity="0.16"/>');
       g.push('<polyline points="'+top.join(' ')+'" fill="none" stroke="var(--flow-up)" stroke-width="2" stroke-linejoin="round"/>');
       // current point marker
-      g.push('<circle cx="'+xAt(n-1).toFixed(1)+'" cy="'+yAt(pts[n-1].score).toFixed(1)+'" r="3.5" fill="var(--flow-up)"/>');
+      g.push('<circle cx="'+xAt(n-1).toFixed(1)+'" cy="'+yAt(pts[n-1].part).toFixed(1)+'" r="3.5" fill="var(--flow-up)"/>');
       // hover cursor (hidden until mousemove)
       g.push('<line id="pcur" x1="0" y1="'+MT+'" x2="0" y2="'+(H-MB)+'" stroke="var(--flow-trace,#e2e8f0)" stroke-opacity="0.7" style="display:none"/>');
       g.push('<rect id="phit" x="'+ML+'" y="'+MT+'" width="'+(W-ML-MR)+'" height="'+(H-MT-MB)+'" fill="transparent"/>');
@@ -450,27 +449,28 @@
       function nearest(cx){ if(n<=1)return 0; var i=Math.round((cx-ML)/span*(n-1)); return Math.max(0,Math.min(n-1,i)); }
       if(hit){ hit.addEventListener('mousemove',function(ev){ var r=svg.getBoundingClientRect(); var cx=(ev.clientX-r.left)/r.width*W; var i=nearest(cx); var p=pts[i]; var px=xAt(i);
           cur2.setAttribute('x1',px); cur2.setAttribute('x2',px); cur2.style.display='';
-          tip.style.display=''; tip.innerHTML='<b>'+(p.score>=0?'+':'')+Number(p.score).toFixed(3)+' pp</b> avg<br>Σ '+(p.sum>=0?'+':'')+p.sum.toFixed(3)+' pp ÷ '+p.count+' pair'+(p.count===1?'':'s')+'<br><span class="mut">'+eatStamp(p.ms)+'</span>';
+          tip.style.display=''; tip.innerHTML='<b>'+Number(p.part).toFixed(3)+' pp</b> participation<br><span class="mut">bar velocity '+Number(p.velocity).toFixed(3)+' pp · '+eatStamp(p.ms)+'</span>';
           var rel=px/W*r.width; tip.style.left=Math.max(4,Math.min(r.width-150,rel+8))+'px';
         });
         hit.addEventListener('mouseleave',function(){ cur2.style.display='none'; tip.style.display='none'; });
       }
     }
-    // contributors breakdown (current qualifying pairs, gap-desc)
+    // breakdown: which currencies are moving — each one's 1h mean |ΔPP| (they sum to the headline value)
     var cons=d.contributors||[];
     var tbl=document.createElement('div'); tbl.className='pairrank';
-    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' with gap &gt; +'+gapMin+'&nbsp;pp</span></h3>';
-    if(!cons.length){ h+='<div class="sub">No pair currently has a setup above +'+gapMin+'&nbsp;pp.</div>'; }
+    var wMin2=(d.meta&&d.meta.winMins)||60;
+    var h='<h3>Where the movement is now <span class="mut" style="font-weight:400">each currency\'s '+wMin2+'-min mean |ΔPP|</span></h3>';
+    if(!cons.length){ h+='<div class="sub">No currency movement in this window.</div>'; }
     else {
-      var maxG=1; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; });
-      h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(pp)</th><th style="width:34%">Share</th></tr></thead><tbody>';
-      cons.forEach(function(c,i){ h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
-        +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(3)+'</td>'
-        +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.gap/maxG*100))+'%;background:var(--up)"></span></td></tr>'; });
+      var maxM=0; cons.forEach(function(c){ if(c.move>maxM)maxM=c.move; }); if(maxM<=0)maxM=1;
+      h+='<table class="ptbl"><thead><tr><th>#</th><th>Currency</th><th class="num">Move&nbsp;(pp/15m)</th><th style="width:48%">Share of movement</th></tr></thead><tbody>';
+      cons.forEach(function(c,i){ h+='<tr data-ccy="'+c.currency+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.currency+'</td>'
+        +'<td class="num" style="color:var(--up);font-weight:700">'+Number(c.move).toFixed(3)+'</td>'
+        +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.move/maxM*100))+'%;background:var(--up)"></span></td></tr>'; });
       h+='</tbody></table>';
     }
     tbl.innerHTML=h; host.appendChild(tbl);
-    tbl.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
+    tbl.querySelectorAll('tr[data-ccy]').forEach(function(tr){tr.addEventListener('click',function(){var c=tr.getAttribute('data-ccy');S.view='single';S.kind='index';S.instrument='IDX:'+c;nav({view:null,instrument:'IDX:'+c});});});
   }
 
   // Render the pair ranking the server computed (research/flow/ranking.js rankedSetups): pairs with an
@@ -564,10 +564,10 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> avg gap per pair = Σ gap ÷ pairs (pp)</span>'
-        +'<span class="k">higher = qualifying setups are, on average, deeper</span>'
-        +'<span class="k">15M snapshots · select date &amp; time to replay</span>'
-        +'<span class="k">qualifying = active setup with gap &gt; +'+((d&&d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200')+'&nbsp;pp</span>';
+      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = '+((d&&d.meta&&d.meta.winMins)||60)+'-min mean of Σ|ΔPP| (pp)</span>'
+        +'<span class="k">higher = the 8 currencies are collectively moving more</span>'
+        +'<span class="k">magnitude of movement, not direction</span>'
+        +'<span class="k">15M snapshots · select date &amp; time to replay</span>';
       var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';
       return;
     }
