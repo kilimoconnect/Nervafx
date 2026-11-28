@@ -397,7 +397,7 @@ module.exports = async function handler(req, res) {
         series, current: { sum: last.sum, count: last.count, score: last.score }, contributors,
         meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market-participation breadth score: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows), MULTIPLIED BY the number of such pairs (score = sum × count). It therefore rewards breadth: the same total gap spread over more pairs scores higher. A rising score = more pairs trending apart, or existing setups widening = broader participation; it is NOT a price, a directional call, or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
+        disclaimer: 'Market-participation score: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows), DIVIDED BY the number of such pairs (score = sum ÷ count) — i.e. the AVERAGE gap per qualifying pair, in pp. It reads as the typical depth of a live setup, independent of how many there are. A rising score = qualifying setups are, on average, trending further apart; it is NOT a price, a directional call, or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
       });
     }
 

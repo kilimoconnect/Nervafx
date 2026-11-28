@@ -400,17 +400,17 @@
     var gapMin=(d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200';
     var wDays=(d.meta&&d.meta.windowDays)||3;
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap × pairs</h3>'
-      +'<div class="partnow"><span class="big'+(cur.score>0?' up':'')+'">'+Number(cur.score||0).toFixed(2)+'</span>'
-      +'<span class="mut"> participation score &nbsp;=&nbsp; Σ '+(cur.sum>=0?'+':'')+Number(cur.sum).toFixed(3)+'&nbsp;pp × <b>'+cur.count+'</b> qualifying pair'+(cur.count===1?'':'s')+'</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · score = (sum of gaps) × (number of qualifying pairs) · each qualifying pair has an active setup with gap &gt; +'+gapMin+'&nbsp;pp · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · avg gap per pair</h3>'
+      +'<div class="partnow"><span class="big'+(cur.score>0?' up':'')+'">'+(cur.score>=0?'+':'')+Number(cur.score||0).toFixed(3)+'&nbsp;pp</span>'
+      +'<span class="mut"> avg gap &nbsp;=&nbsp; Σ '+(cur.sum>=0?'+':'')+Number(cur.sum).toFixed(3)+'&nbsp;pp ÷ <b>'+cur.count+'</b> qualifying pair'+(cur.count===1?'':'s')+'</span></div>'
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · score = (sum of gaps) ÷ (number of qualifying pairs) = average gap per pair · each qualifying pair has an active setup with gap &gt; +'+gapMin+'&nbsp;pp · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     if(pts.length<2){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough 15M snapshots in this window to plot.'; host.appendChild(nb); }
     else {
       var wrap=document.createElement('div'); wrap.className='partchart'; host.appendChild(wrap);
       var W=Math.max(320,(wrap.clientWidth||host.clientWidth||900)), H=360;
       var ML=58,MR=16,MT=20,MB=40;
-      var maxV=0; pts.forEach(function(p){ if(p.score>maxV)maxV=p.score; }); var maxY=Math.max(1,maxV*1.12);
+      var maxV=0; pts.forEach(function(p){ if(p.score>maxV)maxV=p.score; }); var maxY=Math.max(0.3,maxV*1.12);
       // ORDINAL x: points are equally spaced by index so the closed weekend (and any gap) collapses —
       // Friday's last snapshot sits flush against Monday's first, with no empty span between them.
       var n=pts.length, span=(W-ML-MR);
@@ -422,7 +422,7 @@
       // y gridlines + pp labels
       for(var gi=0;gi<=4;gi++){ var vy=maxY*gi/4, y=yAt(vy);
         g.push('<line x1="'+ML+'" y1="'+y.toFixed(1)+'" x2="'+(W-MR)+'" y2="'+y.toFixed(1)+'" stroke="var(--flow-axis)" stroke-opacity="'+(gi===0?0.5:0.16)+'"/>');
-        g.push('<text x="'+(ML-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--mut,#94a3b8)">'+vy.toFixed(1)+'</text>');
+        g.push('<text x="'+(ML-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--mut,#94a3b8)">'+(gi===0?'0':('+'+vy.toFixed(2)))+'</text>');
       }
       // session separators wherever the EAT calendar day changes between adjacent points (handles the
       // Fri→Mon weekend jump too); a jump of more than a day gets a bolder "market closed" break.
@@ -450,7 +450,7 @@
       function nearest(cx){ if(n<=1)return 0; var i=Math.round((cx-ML)/span*(n-1)); return Math.max(0,Math.min(n-1,i)); }
       if(hit){ hit.addEventListener('mousemove',function(ev){ var r=svg.getBoundingClientRect(); var cx=(ev.clientX-r.left)/r.width*W; var i=nearest(cx); var p=pts[i]; var px=xAt(i);
           cur2.setAttribute('x1',px); cur2.setAttribute('x2',px); cur2.style.display='';
-          tip.style.display=''; tip.innerHTML='<b>'+Number(p.score).toFixed(2)+'</b> score <br>Σ '+(p.sum>=0?'+':'')+p.sum.toFixed(3)+' pp × '+p.count+' pair'+(p.count===1?'':'s')+'<br><span class="mut">'+eatStamp(p.ms)+'</span>';
+          tip.style.display=''; tip.innerHTML='<b>'+(p.score>=0?'+':'')+Number(p.score).toFixed(3)+' pp</b> avg<br>Σ '+(p.sum>=0?'+':'')+p.sum.toFixed(3)+' pp ÷ '+p.count+' pair'+(p.count===1?'':'s')+'<br><span class="mut">'+eatStamp(p.ms)+'</span>';
           var rel=px/W*r.width; tip.style.left=Math.max(4,Math.min(r.width-150,rel+8))+'px';
         });
         hit.addEventListener('mouseleave',function(){ cur2.style.display='none'; tip.style.display='none'; });
@@ -564,8 +564,8 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation score = Σ gap × pairs</span>'
-        +'<span class="k">higher = more pairs trending apart / wider setups</span>'
+      leg.innerHTML='<span class="k"><span class="sw up"></span> avg gap per pair = Σ gap ÷ pairs (pp)</span>'
+        +'<span class="k">higher = qualifying setups are, on average, deeper</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>'
         +'<span class="k">qualifying = active setup with gap &gt; +'+((d&&d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200')+'&nbsp;pp</span>';
       var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';

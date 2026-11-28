@@ -94,10 +94,9 @@ function rankedSetups(series, structures, bos) {
 
 // Market-participation series: at every point on the shared synchronized timeline, over all pairs
 // whose opposing-currency setup is active AND whose gap is above `gapMin` (the same pairs the compare
-// list shows), the SUM of the signed gap, the COUNT of such pairs, and a breadth-weighted SCORE =
-// sum × count. The score rewards breadth: the same total gap spread over more pairs scores higher.
-// A high score = many pairs trending apart at once = broad participation. Returns one point per
-// timeline snapshot: [{ ms, sum, count, score }].
+// list shows), the SUM of the signed gap, the COUNT of such pairs, and the SCORE = sum ÷ count — the
+// AVERAGE gap per qualifying pair. The score reads as the typical depth of a live setup, independent
+// of how many there are. Returns one point per timeline snapshot: [{ ms, sum, count, score }].
 //   series: { CCY: { ms:[...], pp:[...], dir:[...] } }  index-aligned (same ms grid for every currency).
 function participationSeries(series, gapMin) {
   series = series || {};
@@ -126,7 +125,7 @@ function participationSeries(series, gapMin) {
       if (gap > gapMin) { sum[i] += gap; count[i] += 1; }
     }
   });
-  return ms.map((m, i) => ({ ms: m, sum: sum[i], count: count[i], score: sum[i] * count[i] }));
+  return ms.map((m, i) => ({ ms: m, sum: sum[i], count: count[i], score: count[i] ? sum[i] / count[i] : 0 }));
 }
 
 // Candle structure agrees with the brick lean.
