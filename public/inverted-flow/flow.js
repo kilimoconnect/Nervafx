@@ -653,7 +653,17 @@
   document.getElementById('rpStepEvt').onclick=function(){ stopPlay(); var idx=eventConfirmIndices(S.data.flow); var cur=S.cursor==null?(S.data.flow.observations.length-1):S.cursor; var nx=idx.find(function(x){return x>cur;}); setCursor(nx==null?(S.data.flow.observations.length-1):nx); };
   document.getElementById('rpLive').onclick=function(){ stopPlay(); S.cursor=null; renderSingle(); renderReplay(); };
   document.getElementById('rpSpeed').onchange=function(){ S.speed=parseFloat(this.value)||4; if(S.play){stopPlay();document.getElementById('rpPlay').click();} };
-  window.addEventListener('resize',function(){ if(S.view==='compare')renderCompare(); else if(S.view==='participation')renderParticipation(); /* single: lightweight-charts handles its own resize */ });
+  // Re-render the width-dependent views on resize — but ONLY when the viewport WIDTH changes, and
+  // debounced. Mobile browsers fire 'resize' continuously as the address bar shows/hides during scroll
+  // (height changes, width doesn't); rebuilding host.innerHTML on every one of those resets the scroll
+  // position and makes the page feel stuck. Guarding on width + debounce keeps scrolling smooth.
+  var _lastW=window.innerWidth, _rzT=null;
+  window.addEventListener('resize',function(){
+    if(window.innerWidth===_lastW) return;            // height-only (mobile toolbar) → ignore
+    _lastW=window.innerWidth;
+    if(_rzT)clearTimeout(_rzT);
+    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='participation')renderParticipation(); /* single: lightweight-charts handles its own resize */ },150);
+  });
 
   buildInstruments();
   load();
