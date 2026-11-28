@@ -387,17 +387,17 @@ module.exports = async function handler(req, res) {
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
       const isWeekendEat = (ms) => { const wd = new Date(ms + 3 * 3600000).getUTCDay(); return wd === 0 || wd === 6; };
       const series = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
-      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0 };
+      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0, score: 0 };
       // Pairs currently contributing (active setup, gap above the threshold), gap-desc — a breakdown.
       const contributors = (cd.pairRows || []).filter((r) => r.gap > GAP_MIN_PP)
         .map((r) => ({ pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap }));
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
-        series, current: { sum: last.sum, count: last.count }, contributors,
+        series, current: { sum: last.sum, count: last.count, score: last.score }, contributors,
         meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market-participation breadth: at each M15 snapshot, the SUM of the signed gap-since-setup over every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows). A rising sum = more pairs trending apart, or existing setups widening = broader participation; it is NOT a price, a directional call, or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
+        disclaimer: 'Market-participation breadth score: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows), MULTIPLIED BY the number of such pairs (score = sum × count). It therefore rewards breadth: the same total gap spread over more pairs scores higher. A rising score = more pairs trending apart, or existing setups widening = broader participation; it is NOT a price, a directional call, or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
       });
     }
 

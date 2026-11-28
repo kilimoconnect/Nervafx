@@ -196,14 +196,17 @@ test('participationSeries sums the gaps of only the pairs above +0.200 pp at eac
   };
   const ser = participationSeries(s, 0.2);
   assert.strictEqual(ser.length, 3, 'one point per timeline snapshot');
-  // i=0: all gaps 0 → nothing qualifies.
+  // i=0: all gaps 0 → nothing qualifies; score 0.
   assert.strictEqual(ser[0].sum, 0);
   assert.strictEqual(ser[0].count, 0);
+  assert.strictEqual(ser[0].score, 0);
   // i=1: EUR_USD gap exactly 0.2 (not > 0.2), GBP_USD 0.15 → still nothing.
   assert.strictEqual(ser[1].count, 0, '0.200 pp is below the strict threshold');
-  // i=2: EUR_USD 0.6 + GBP_USD 0.4 both qualify → sum 1.0 over 2 pairs.
+  assert.strictEqual(ser[1].score, 0);
+  // i=2: EUR_USD 0.6 + GBP_USD 0.4 both qualify → sum 1.0 over 2 pairs; score = 1.0 × 2 = 2.0.
   assert.strictEqual(ser[2].count, 2);
   assert.ok(Math.abs(ser[2].sum - 1.0) < 1e-9, 'sum = 0.6 + 0.4');
+  assert.ok(Math.abs(ser[2].score - 2.0) < 1e-9, 'score = sum × count = 1.0 × 2');
 });
 
 test('participationSeries returns [] when there is no usable timeline', () => {
