@@ -29,7 +29,7 @@ const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, FLOW_VERSION } = require('../research/flow/config');
-const { dirSeries, rankedSetups, movementSeries, movementByCurrency, GAP_MIN_PP } = require('../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, GAP_MIN_PP } = require('../research/flow/ranking');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
@@ -385,30 +385,29 @@ module.exports = async function handler(req, res) {
     }
 
     if (view === 'participation') {
-      // Market MOVEMENT participation: the 1-hour trailing mean of total currency velocity
-      // (Σ over the 8 currencies of |ΔPP| per M15 bar). Chosen empirically on 90d of M15 data as the
-      // metric that best explains current movement (r≈0.69) and best anticipates the next hour
-      // (r≈0.49) — far ahead of gap/breadth alternatives (~0.08–0.13). Reuses the same continuous
-      // engine as the compare view; slices a trailing display window (?days, default 3, cap 14).
-      const cd = await computeCompareData(sb, q, asOfMs);
+      // Market participation = the SUM of the gap-since-setup across all currently-qualifying pairs
+      // (active opposing-currency setup with gap > +GAP_MIN pp — the pairs the 8-Index Compare list
+      // shows), as a continuous 15M series. It is ZERO when no pair qualifies, and rises as more pairs
+      // set up and their gaps widen. Reuses the compare engine; trailing display window (?days, cap 14).
+      const cd = await computeCompareData(sb, { view: 'participation' }, asOfMs);
       if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
-      const WIN = 4;                                  // trailing bars = 1 hour on M15
-      const full = movementSeries(cd.series, WIN, 2 * M15_MS);
+      const full = participationSeries(cd.series, GAP_MIN_PP);
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
       const isWeekendEat = (ms) => { const wd = new Date(ms + 3 * 3600000).getUTCDay(); return wd === 0 || wd === 6; };
       const series = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
-      const last = series.length ? series[series.length - 1] : { part: 0, velocity: 0 };
-      // Per-currency breakdown of the current value — the 8 currencies ranked by 1h mean |ΔPP|.
-      const contributors = movementByCurrency(cd.series, WIN, 2 * M15_MS);
+      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0 };
+      // The qualifying pairs that make up the current value, gap-desc (the same set the compare list shows).
+      const contributors = (cd.pairRows || []).filter((r) => r.gap > GAP_MIN_PP)
+        .map((r) => ({ pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap }));
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
-        series, current: { part: last.part, velocity: last.velocity }, contributors,
-        meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, winBars: WIN, winMins: WIN * 15 },
+        series, current: { sum: last.sum, count: last.count }, contributors,
+        meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market-MOVEMENT participation: at each M15 snapshot, the total currency velocity (the SUM over the 8 zero-sum currency indices of the absolute change in their value, in pp, since the previous snapshot), smoothed as a ' + WIN + '-bar (1-hour) trailing mean. Across-gap/weekend steps are excluded so a Monday-open jump is not counted. Chosen empirically on 90 days of real M15 data as the calculation that best explains concurrent market movement (Pearson r ≈ 0.69) and best anticipates the next hour of movement (r ≈ 0.49) — well ahead of gap-sum / average-gap / breadth measures (r ≈ 0.08–0.13). A higher value = the currencies are collectively moving more = broader participation; it measures magnitude of movement, NOT direction, and is NOT a price or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows). It is ZERO when no pair qualifies, and rises as more pairs set up and their gaps widen = broader participation. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
       });
     }
 
