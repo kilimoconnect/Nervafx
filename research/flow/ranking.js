@@ -50,8 +50,9 @@ function dirSeries(observations, events) {
 //   series: { CCY: { ms:[...], pp:[...], dir:[...] } }  — all index-aligned to the SAME synchronized
 //           timeline (same ms sequence), pp in percentage points, dir the confirmed brick direction.
 //   structures: { PAIR: 'up'|'down'|'mixed' }  M5 EMA20/EMA50 candle structure.
-//   bos: { PAIR: {up:bool, down:bool} | 'up' | 'down' }  break of structure present per direction
-//        (15M ≥2-of-3-prior-8 OR H1 prior-2 — either source counts; legacy scalar also accepted).
+//   bos: { PAIR: {m15:'up'|'down'|null, h1:'up'|'down'|null} }  break of structure per timeframe — 15M
+//        (≥2-of-3-prior-8) and/or H1 (prior-2), kept separate so a badge/alert can name which fired.
+//        (Legacy shapes {up,down} and a scalar direction are still accepted.)
 // Returns rows [{ pair, strong, weak, leanUp, dir, gap, setupStartMs, struct, bos }] for pairs with an
 // ACTIVE setup at the cutoff (last index), sorted by gap desc then pair name (deterministic).
 function rankedSetups(series, structures, bos) {
@@ -183,22 +184,32 @@ function isAligned(r) {
   return (r.struct === 'up' || r.struct === 'down') && ((r.struct === 'up') === r.leanUp);
 }
 
-// A break of structure fired in the lean direction — from EITHER the 15M (≥2 of the last 3 M15 breaks
-// of prior-8) OR the H1 (latest close breaks its prior-2 range). `r.bos` may be the combined
-// {up,down} presence object, or a legacy scalar direction string.
-function hasBos(r) {
+// The timeframes whose BoS fired in the lean direction, e.g. ['15M'], ['H1'], or ['15M','H1'].
+// `r.bos` is normally {m15,h1}; legacy {up,down} and a scalar direction are mapped too.
+function bosSources(r) {
   const want = r.leanUp ? 'up' : 'down';
-  const b = r.bos;
-  if (!b) return false;
-  return (typeof b === 'string') ? (b === want) : !!b[want];
+  const b = r.bos, out = [];
+  if (!b) return out;
+  if (typeof b === 'string') { if (b === want) out.push('15M'); return out; }
+  if ('m15' in b || 'h1' in b) { if (b.m15 === want) out.push('15M'); if (b.h1 === want) out.push('H1'); return out; }
+  if (b[want]) out.push('BoS');   // legacy {up,down} — timeframe unknown
+  return out;
+}
+
+// A break of structure fired in the lean direction — from the 15M (≥2 of the last 3 M15 breaks of
+// prior-8) and/or the H1 (latest close breaks its prior-2 range). True if EITHER timeframe matches;
+// both counts as one qualifying BoS, not two.
+function hasBos(r) {
+  return bosSources(r).length > 0;
 }
 
 // The alert trigger set: active-setup pairs with a gap above GAP_MIN_PP that are also aligned AND have
-// a trend-direction BoS. Returns [{ pair, direction, strong, weak, gap }] in gap-desc ranking order.
+// a trend-direction BoS. ONE row per pair even when both timeframes fire; `sources` names them.
+// Returns [{ pair, direction, strong, weak, gap, sources }] in gap-desc ranking order.
 function alertable(rows) {
   return (rows || [])
     .filter((r) => r.gap > GAP_MIN_PP && isAligned(r) && hasBos(r))
-    .map((r) => ({ pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap }));
+    .map((r) => ({ pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap, sources: bosSources(r) }));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, alertable, GAP_MIN_PP };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, alertable, GAP_MIN_PP };

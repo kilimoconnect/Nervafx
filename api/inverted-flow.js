@@ -258,9 +258,8 @@ async function computeCompareData(sb, q, asOfMs) {
     const d = structureDir(m5by[p]); if (d) structures[p] = d;
     const m15Bos = bosDirCandles(by[p]);
     const h1Bos = bosDirH1Prior2(h1by[p]);
-    const up = m15Bos === 'up' || h1Bos === 'up';
-    const down = m15Bos === 'down' || h1Bos === 'down';
-    if (up || down) bos[p] = { up, down };
+    // Keep the two timeframes SEPARATE so the badge/alert can name which fired (15M, H1, or both).
+    if (m15Bos || h1Bos) bos[p] = { m15: m15Bos || null, h1: h1Bos || null };
   });
   const step = Math.min(5, Math.max(0.001, parseFloat(q.step) || DEFAULT_INDEX_STEP_PP));
   // One continuous Renko per currency; keep each currency's aligned pp + confirmed-direction series
@@ -371,7 +370,7 @@ module.exports = async function handler(req, res) {
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
         meta: { kind: 'index', step: cd.step, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, pairRows: cd.pairRows,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell). Pair "candle structure" (EMA20 vs EMA50 on M5) and the 15M "BoS" badge (≥2 of the last 3 M15 closes beyond their prior-8 range, in the lean direction) are overlays. Each panel keeps its own activity axis. No orders.',
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell). Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the 15M (≥2 of the last 3 M15 closes beyond their prior-8 range) and/or the H1 (latest H1 close beyond its prior-2 range), and the badge names which fired (15M, H1, or both). Each panel keeps its own activity axis. No orders.',
       });
     }
 

@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, alertable } = require('../../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, alertable } = require('../../research/flow/ranking');
 
 // A per-currency series: index-aligned ms / pp / confirmed-brick-direction arrays (what
 // computeCompareData builds from each index's continuous Renko). ms are arbitrary ascending.
@@ -177,7 +177,7 @@ test('BoS against the lean direction does not alert', () => {
   assert.strictEqual(alertable(rows).length, 0);
 });
 
-test('combined {up,down} BoS object qualifies when the lean direction is present', () => {
+test('combined {up,down} BoS object qualifies when the lean direction is present (legacy shape)', () => {
   const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };
   // H1-only up BoS (15M absent) → object has up:true → alerts for the up lean.
   const upOnly = rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { up: true, down: false } });
@@ -186,6 +186,34 @@ test('combined {up,down} BoS object qualifies when the lean direction is present
   // object with only down present, up lean → no alert.
   const downOnly = rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { up: false, down: true } });
   assert.strictEqual(alertable(downOnly).length, 0);
+});
+
+test('{m15,h1} BoS: 15M-only, H1-only, and both each give one row naming the source(s)', () => {
+  const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };  // lean up
+  const m15Only = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { m15: 'up', h1: null } }));
+  assert.strictEqual(m15Only.length, 1);
+  assert.deepStrictEqual(m15Only[0].sources, ['15M']);
+  const h1Only = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { m15: null, h1: 'up' } }));
+  assert.deepStrictEqual(h1Only[0].sources, ['H1']);
+  // BOTH fire → still ONE row, sources names both.
+  const both = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { m15: 'up', h1: 'up' } }));
+  assert.strictEqual(both.length, 1, 'two BoS still produce a single alert');
+  assert.deepStrictEqual(both[0].sources, ['15M', 'H1']);
+  // both present but only H1 matches the lean (15M broke the other way) → H1 only.
+  const split = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { m15: 'down', h1: 'up' } }));
+  assert.deepStrictEqual(split[0].sources, ['H1']);
+  // neither matches the up lean → no alert.
+  assert.strictEqual(alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { m15: 'down', h1: 'down' } })).length, 0);
+});
+
+test('bosSources maps every supported bos shape to timeframe labels', () => {
+  const up = { leanUp: true }, down = { leanUp: false };
+  assert.deepStrictEqual(bosSources({ ...up, bos: { m15: 'up', h1: 'up' } }), ['15M', 'H1']);
+  assert.deepStrictEqual(bosSources({ ...up, bos: { m15: 'up', h1: null } }), ['15M']);
+  assert.deepStrictEqual(bosSources({ ...down, bos: { m15: 'down', h1: null } }), ['15M']);
+  assert.deepStrictEqual(bosSources({ ...up, bos: 'up' }), ['15M']);        // legacy scalar
+  assert.deepStrictEqual(bosSources({ ...up, bos: { up: true, down: false } }), ['BoS']); // legacy {up,down}
+  assert.deepStrictEqual(bosSources({ ...up, bos: null }), []);
 });
 
 test('participationSeries sums the gaps of only the pairs above +0.200 pp at each snapshot', () => {

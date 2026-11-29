@@ -1488,8 +1488,10 @@ function bosAlertEmail(data) {
     const arrow = up ? '▲' : '▼';
     const disp = String(p.pair).replace('_', '/');
     const g = (p.gap != null && isFinite(p.gap)) ? (p.gap >= 0 ? '+' : '') + Number(p.gap).toFixed(3) + 'pp' : '';
+    const src = (Array.isArray(p.sources) && p.sources.length) ? p.sources.join('+') + ' BoS' : 'BoS';
     return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
       <span style="color:${color};font-weight:800;font-size:15px">${arrow} ${disp}</span>
+      <span style="color:${color};font-size:11px;font-weight:700;margin-left:8px">⚡ ${src}</span>
       <span style="color:#94a3b8;font-size:12px;margin-left:10px">${p.strong || ''} buy ▸ ${p.weak || ''} sell</span>
       ${g ? `<span style="color:#64748b;font-size:11px;margin-left:10px">gap since setup ${g}</span>` : ''}
     </div>`;
@@ -1507,7 +1509,7 @@ function bosAlertEmail(data) {
       <p class="sub">${_fmtEat(data.asOfUtc)} · 15M or H1 BoS in the trend direction · gap &gt; +0.200 pp</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one), its M5 candle structure (EMA20 vs EMA50) agrees, the signed gap the lean has gained since it formed is above +0.200 pp, and a break of structure fired in that direction — either on the 15M (at least two of the last three closed M15 candles broke their prior-8-candle range) or on the H1 (the latest closed H1 candle broke its prior-2-candle range). "Gap since setup" is that signed pp gain. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one), its M5 candle structure (EMA20 vs EMA50) agrees, the signed gap the lean has gained since it formed is above +0.200 pp, and a break of structure fired in that direction — on the 15M (at least two of the last three closed M15 candles broke their prior-8-candle range), on the H1 (the latest closed H1 candle broke its prior-2-candle range), or both. The badge on each pair names which timeframe(s) fired; a pair with both still counts as one alert. "Gap since setup" is that signed pp gain. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }

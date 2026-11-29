@@ -501,9 +501,9 @@
       else if(r.struct==='mixed'){ al='<td class="al mix">≈ mixed</td>'; }
       else { var cu=r.struct==='up', ok=(cu===r.leanUp); al='<td class="al '+(ok?'ok':'no')+'">'+(cu?'▲':'▼')+' '+(ok?'✓ aligned':'✗ diverging')+'</td>'; }
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
-      var leanDir=r.leanUp?'up':'down';
-      var hasB=r.bos&&(typeof r.bos==='string'?r.bos===leanDir:!!r.bos[leanDir]);
-      var bosBadge=hasB?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction — a 15M BoS (≥2 of the last 3 M15 closes broke their prior-8 range) or an H1 BoS (latest H1 close broke its prior-2 range)">⚡ BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
+      if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('15M'); } else if(('m15' in b)||('h1' in b)){ if(b.m15===leanDir)srcs.push('15M'); if(b.h1===leanDir)srcs.push('H1'); } else if(b[leanDir])srcs.push('BoS'); }
+      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). 15M = ≥2 of the last 3 M15 closes broke their prior-8 range; H1 = latest H1 close broke its prior-2 range. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+'</td>'
         +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
