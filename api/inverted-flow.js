@@ -445,8 +445,17 @@ module.exports = async function handler(req, res) {
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
       const isWeekendEat = (ms) => { const wd = new Date(ms + 3 * 3600000).getUTCDay(); return wd === 0 || wd === 6; };
-      const series = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
-      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0, bos: 0 };
+      const pts = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
+      const last = pts.length ? pts[pts.length - 1] : { sum: 0, count: 0, bos: 0 };
+      // RENKO ON PARTICIPATION ITSELF — remove time (it is noise). Feed the participation VALUE into the
+      // same inverted-flow block engine: a new brick appears only when participation moves by one step,
+      // so quiet stretches collapse and the x-axis advances on movement, not on the clock. Brick height =
+      // one step of participation; brick width (activity) = how many 15M snapshots it took to move that
+      // far = the time/noise cost of the move. Anchor = the window's opening value, so the grid tracks
+      // movement from where the window starts.
+      const partStep = Math.min(2, Math.max(0.05, parseFloat(q.step) || 0.5));
+      const obs = pts.map((pt) => ({ value: pt.sum, ms: pt.ms }));
+      const flow = runBlocks(obs, { step: partStep, precision: 3, intervalMs: M15_MS });
       // The qualifying pairs that make up the current value, gap-desc (the same set the compare list shows).
       // A pair whose own BoS points the same way as its setup lean is flagged (and weighted ×BOS_BOOST).
       const contributors = (cd.pairRows || []).filter((r) => r.gap > GAP_MIN_PP)
@@ -459,10 +468,10 @@ module.exports = async function handler(req, res) {
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
-        series, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
-        meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP, bosBoost: BOS_BOOST },
+        flow, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
+        meta: { kind: 'participation', resolution: 'M15', step: partStep, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows). A pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + ', so participation rises when pairs break. It is ZERO when no pair qualifies, and rises as more pairs set up, their gaps widen, and they break structure = broader participation. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
+        disclaimer: 'Market participation, Renko-style: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows); a pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + '. This VALUE is then drawn as Renko bricks (step ' + partStep.toFixed(3) + ' pp): TIME is removed — a brick forms only when participation moves one step, so quiet periods collapse and width = the number of 15M snapshots the move took. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same bricks. UNVALIDATED research.',
       });
     }
 

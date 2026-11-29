@@ -393,69 +393,81 @@
 
   // Market-participation view: a 15M time series of the SUM of gap-since-setup across qualifying pairs.
   // Higher = more pairs trending apart (or wider setups) = broader participation. ?asOf replays history.
+  // ---- Participation Renko (price movement, not time) ----------------------------------------
+  // The participation VALUE is drawn as inverted-flow bricks: a brick appears only when participation
+  // moves one step, so clock time (noise) is removed and the x-axis advances on movement alone. Reuses
+  // lightweight-charts like the single Inverted Flow chart; its own instance so it never clashes.
+  var PLW=null;
+  function destroyPLW(){ if(PLW){try{PLW.chart.remove();}catch(e){} try{window.removeEventListener('resize',PLW.resize);}catch(e){} PLW=null;} }
+  function partLegend(param){
+    var leg=document.getElementById('plwlegend'); if(!leg||!PLW)return;
+    var t=null,obj=null;
+    if(param&&param.time!=null){ t=param.time; obj=PLW.byTime[t]; }
+    if(!obj){ var keys=Object.keys(PLW.byTime); if(keys.length){ t=keys[keys.length-1]; obj=PLW.byTime[t]; } }
+    if(!obj){ leg.innerHTML=''; return; }
+    var up=obj.c>=obj.o;
+    leg.innerHTML='<b class="'+(up?'up':'dn')+'">'+(obj.forming?'forming':(up?'▲ up':'▼ down'))+'</b> '
+      +'<b>'+obj.c.toFixed(3)+' pp</b> participation · range '+obj.lo.toFixed(3)+'…'+obj.hi.toFixed(3)
+      +' · <span class="mut">'+obj.act+' 15M snapshot'+(obj.act===1?'':'s')+' · '+eatStamp(obj.ms)+'</span>';
+  }
+  function partChart(flow){
+    var box=document.getElementById('partchartbox'); if(!box)return;
+    if(!window.LightweightCharts){ box.innerHTML='<div class="banner warn">Chart library unavailable.</div>'; return; }
+    destroyPLW();
+    // TIME REMOVED: bricks get CONSECUTIVE ordinal timestamps (1,2,3,…) so lightweight-charts spaces
+    // them equally with no gaps — a brick is a unit of price MOVEMENT, not a slot on the clock. The
+    // ordinal is mapped back to the real EAT time for the axis labels, tooltip and crosshair only.
+    var idxMs={};
+    function fmtTick(t){ var ms=idxMs[t]; return ms?lwEatTick(Math.floor(ms/1000)):''; }
+    function fmtFull(t){ var ms=idxMs[t]; return ms?eatStamp(ms):''; }
+    var chart=LightweightCharts.createChart(box,{ width:box.clientWidth, height:box.clientHeight||440,
+      layout:{background:{color:'transparent'},textColor:'#94a3b8',fontFamily:'Inter, sans-serif'},
+      grid:{vertLines:{color:'rgba(42,49,72,.45)'},horzLines:{color:'rgba(42,49,72,.45)'}},
+      rightPriceScale:{borderColor:'#2a3148',scaleMargins:{top:0.08,bottom:0.18}},
+      timeScale:{borderColor:'#2a3148',timeVisible:true,secondsVisible:false,tickMarkFormatter:fmtTick,rightOffset:3,minBarSpacing:3},
+      localization:{timeFormatter:fmtFull}, crosshair:{mode:0} });
+    var candle=chart.addCandlestickSeries({upColor:'#16c784',downColor:'#f6465d',borderVisible:false,wickUpColor:'rgba(22,199,132,.9)',wickDownColor:'rgba(246,70,93,.9)',priceFormat:{type:'price',precision:3,minMove:0.001}});
+    var vol=chart.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'vol',lastValueVisible:false});
+    chart.priceScale('vol').applyOptions({scaleMargins:{top:0.86,bottom:0}});
+    var candles=[],vols=[],byTime={},t=0;
+    function push(o,c,hi,lo,ms,act,forming){ t+=1; idxMs[t]=ms;
+      candles.push({time:t,open:o,high:Math.max(hi,o,c),low:Math.min(lo,o,c),close:c});
+      vols.push({time:t,value:act,color:forming?'rgba(148,163,184,.5)':(c>=o?'rgba(22,199,132,.55)':'rgba(246,70,93,.55)')});
+      byTime[t]={o:o,c:c,hi:hi,lo:lo,act:act,forming:forming,ms:ms}; }
+    (flow.events||[]).forEach(function(ev){ push(ev.levels[0].open, ev.levels[ev.levels.length-1].close, ev.obsHigh, ev.obsLow, ev.ms, ev.activity, false); });
+    if(flow.forming){var f=flow.forming; push(f.startValue, f.latest.value, f.obsHigh, f.obsLow, f.latest.ms, f.activity, true);}
+    candle.setData(candles); vol.setData(vols);
+    var resize=function(){var b=document.getElementById('partchartbox'); if(b&&PLW&&PLW.chart)PLW.chart.applyOptions({width:b.clientWidth,height:b.clientHeight});};
+    window.addEventListener('resize',resize);
+    PLW={chart:chart,candle:candle,vol:vol,resize:resize,byTime:byTime};
+    chart.timeScale().fitContent();
+    chart.subscribeCrosshairMove(function(param){ partLegend(param); });
+    partLegend(null);
+  }
   function renderParticipation(){
-    var d=S.data; host.innerHTML='';
-    if(!d||!d.ok||!d.series){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
-    var pts=d.series||[], cur=d.current||{sum:0,count:0,bos:0};
-    var gapMin=(d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200';
-    var boost=(d.meta&&d.meta.bosBoost)||2;
-    var wDays=(d.meta&&d.meta.windowDays)||3;
+    var d=S.data; destroyPLW(); host.innerHTML='';
+    if(!d||!d.ok||!d.flow){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
+    var flow=d.flow, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
+    var gapMin=(meta.gapMin!=null)?Number(meta.gapMin).toFixed(3):'0.200';
+    var boost=meta.bosBoost||2; var wDays=meta.windowDays||3;
+    var step=(meta.step!=null)?Number(meta.step).toFixed(3):'0.500';
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap since setup</h3>'
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · Renko (movement, not time)</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
       +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · value = sum of the gap-since-setup over every pair with an active setup &amp; gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list) · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · brick = <b>'+step+'&nbsp;pp</b> of participation · <b>time removed</b> — a brick forms only when participation moves one step · width = 15M snapshots the move took · value = Σ gap over pairs with gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list) · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
-    if(pts.length<2){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough 15M snapshots in this window to plot.'; host.appendChild(nb); }
+    var hasBricks=flow&&flow.ok&&((flow.events&&flow.events.length)||flow.forming);
+    if(!hasBricks){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough participation movement in this window to form a brick (participation held within one '+step+' pp step).'; host.appendChild(nb); }
     else {
-      var wrap=document.createElement('div'); wrap.className='partchart'; host.appendChild(wrap);
-      var W=Math.max(320,(wrap.clientWidth||host.clientWidth||900)), H=360;
-      var ML=58,MR=16,MT=20,MB=40;
-      var maxV=0; pts.forEach(function(p){ if(p.sum>maxV)maxV=p.sum; }); var maxY=Math.max(0.3,maxV*1.12);
-      // ORDINAL x: points are equally spaced by index so the closed weekend (and any gap) collapses —
-      // Friday's last snapshot sits flush against Monday's first, with no empty span between them.
-      var n=pts.length, span=(W-ML-MR);
-      var xAt=function(i){return ML+(n<=1?span/2:(i/(n-1))*span);};
-      var yAt=function(v){return (H-MB)-(v/maxY)*(H-MB-MT);};
-      var eatDay=function(ms){var dt=new Date(ms+EAT);return dt.getUTCFullYear()+'-'+dt.getUTCMonth()+'-'+dt.getUTCDate();};
-      var g=[];
-      g.push('<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="'+H+'" preserveAspectRatio="none" class="partsvg" style="display:block">');
-      // y gridlines + pp labels
-      for(var gi=0;gi<=4;gi++){ var vy=maxY*gi/4, y=yAt(vy);
-        g.push('<line x1="'+ML+'" y1="'+y.toFixed(1)+'" x2="'+(W-MR)+'" y2="'+y.toFixed(1)+'" stroke="var(--flow-axis)" stroke-opacity="'+(gi===0?0.5:0.16)+'"/>');
-        g.push('<text x="'+(ML-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--mut,#94a3b8)">'+(gi===0?'0':vy.toFixed(3))+'</text>');
-      }
-      // session separators wherever the EAT calendar day changes between adjacent points (handles the
-      // Fri→Mon weekend jump too); a jump of more than a day gets a bolder "market closed" break.
-      for(var si=1;si<n;si++){ if(eatDay(pts[si].ms)!==eatDay(pts[si-1].ms)){
-        var sx=((xAt(si)+xAt(si-1))/2).toFixed(1), gap=pts[si].ms-pts[si-1].ms>36*3600000;
-        g.push('<line x1="'+sx+'" y1="'+MT+'" x2="'+sx+'" y2="'+(H-MB)+'" stroke="var(--flow-axis)" stroke-opacity="'+(gap?0.45:0.2)+'" stroke-dasharray="'+(gap?'2 2':'3 4')+'"/>'); } }
-      // x ticks (~6 evenly spaced by index)
-      var nT=Math.min(6,n-1);
-      for(var ti=0;ti<=nT;ti++){ var idx=Math.round((n-1)*ti/nT), tx=xAt(idx);
-        g.push('<text x="'+tx.toFixed(1)+'" y="'+(H-MB+16)+'" text-anchor="middle" font-size="10.5" fill="var(--mut,#94a3b8)">'+eatShort(pts[idx].ms)+'</text>'); }
-      // area + line
-      var top=pts.map(function(p,i){return xAt(i).toFixed(1)+','+yAt(p.sum).toFixed(1);});
-      var area='M'+xAt(0).toFixed(1)+','+yAt(0).toFixed(1)+' L'+top.join(' L')+' L'+xAt(n-1).toFixed(1)+','+yAt(0).toFixed(1)+' Z';
-      g.push('<path d="'+area+'" fill="var(--flow-up)" fill-opacity="0.16"/>');
-      g.push('<polyline points="'+top.join(' ')+'" fill="none" stroke="var(--flow-up)" stroke-width="2" stroke-linejoin="round"/>');
-      // current point marker
-      g.push('<circle cx="'+xAt(n-1).toFixed(1)+'" cy="'+yAt(pts[n-1].sum).toFixed(1)+'" r="3.5" fill="var(--flow-up)"/>');
-      // hover cursor (hidden until mousemove)
-      g.push('<line id="pcur" x1="0" y1="'+MT+'" x2="0" y2="'+(H-MB)+'" stroke="var(--flow-trace,#e2e8f0)" stroke-opacity="0.7" style="display:none"/>');
-      g.push('<rect id="phit" x="'+ML+'" y="'+MT+'" width="'+(W-ML-MR)+'" height="'+(H-MT-MB)+'" fill="transparent"/>');
-      g.push('</svg>');
-      wrap.innerHTML=g.join('');
-      var tip=document.createElement('div'); tip.className='parttip'; tip.style.display='none'; wrap.appendChild(tip);
-      var svg=wrap.querySelector('svg'), cur2=wrap.querySelector('#pcur'), hit=wrap.querySelector('#phit');
-      function nearest(cx){ if(n<=1)return 0; var i=Math.round((cx-ML)/span*(n-1)); return Math.max(0,Math.min(n-1,i)); }
-      if(hit){ hit.addEventListener('mousemove',function(ev){ var r=svg.getBoundingClientRect(); var cx=(ev.clientX-r.left)/r.width*W; var i=nearest(cx); var p=pts[i]; var px=xAt(i);
-          cur2.setAttribute('x1',px); cur2.setAttribute('x2',px); cur2.style.display='';
-          tip.style.display=''; tip.innerHTML='<b>'+(p.sum>=0?'+':'')+Number(p.sum).toFixed(3)+' pp</b> participation<br><span class="mut">'+(p.count||0)+' qualifying pair'+(p.count===1?'':'s')+(p.bos?' · '+p.bos+' ⚡ BoS':'')+' · '+eatStamp(p.ms)+'</span>';
-          var rel=px/W*r.width; tip.style.left=Math.max(4,Math.min(r.width-150,rel+8))+'px';
-        });
-        hit.addEventListener('mouseleave',function(){ cur2.style.display='none'; tip.style.display='none'; });
-      }
+      var wrap=document.createElement('div'); wrap.className='chartwrap';
+      var box=document.createElement('div'); box.id='partchartbox'; wrap.appendChild(box);
+      var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
+      host.appendChild(wrap);
+      var cap=document.createElement('div'); cap.className='flowcap';
+      cap.textContent='Each brick = one '+step+' pp step of participation. Time is removed — the x-axis advances only when participation actually moves, so quiet stretches collapse. Wicks = observed participation range in that move; lower panel = how many 15M snapshots it took (the time cost). Drag to pan · wheel to zoom.';
+      host.appendChild(cap);
+      partChart(flow);
     }
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];
@@ -605,9 +617,9 @@
     document.getElementById('chartSeg').style.display = (S.view==='single')?'inline-flex':'none';
     document.getElementById('tfSel').style.display = (S.view==='single'&&S.chartType==='candles')?'inline-block':'none';
     document.getElementById('stepIn').parentElement.style.display = (S.view==='sim'||S.view==='participation'||(S.view==='single'&&S.chartType==='candles'))?'none':'inline-flex';
-    if(S.view==='compare'){ destroyLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
+    if(S.view==='compare'){ destroyLW(); destroyPLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='participation'){ destroyLW(); renderParticipation(); document.getElementById('replaybar').style.display='none'; }
-    else { renderSingle(); renderReplay(); }
+    else { destroyPLW(); renderSingle(); renderReplay(); }
     syncControls();
   }
 
@@ -635,7 +647,7 @@
 
   // wire events
   document.querySelectorAll('#kindSeg button').forEach(function(b){b.onclick=function(){ S.kind=b.getAttribute('data-kind'); S.instrument = S.kind==='index'?'IDX:EUR':'EUR_USD'; S.step=null; S.view='single'; nav({view:null,instrument:S.instrument, resolution:S.kind==='pair'?S.resolution:null}); };});
-  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
+  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
   document.querySelectorAll('#resSeg button').forEach(function(b){b.onclick=function(){ S.resolution=b.getAttribute('data-res'); S.step=null; nav({resolution:S.resolution,step:null}); };});
   document.getElementById('instSel').onchange=function(){ S.instrument=this.value; S.kind=this.value.indexOf('IDX:')===0?'index':'pair'; nav({instrument:S.instrument}); };
   document.getElementById('instSearch').oninput=function(){ buildInstruments(); };
@@ -664,7 +676,7 @@
     if(window.innerWidth===_lastW) return;            // height-only (mobile toolbar) → ignore
     _lastW=window.innerWidth;
     if(_rzT)clearTimeout(_rzT);
-    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='participation')renderParticipation(); /* single: lightweight-charts handles its own resize */ },150);
+    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
   });
 
   buildInstruments();
