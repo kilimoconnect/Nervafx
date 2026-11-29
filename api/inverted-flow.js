@@ -252,13 +252,18 @@ async function computeCompareData(sb, q, asOfMs) {
   // H1 candles for the alternative H1/prior-2 BoS (a few days covers the 3 needed with margin).
   const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 5 * DAY_MS), toIso: iso(cutoffMs) }, 8);
   const structures = {}, bos = {};
-  // BoS from the pair's own candles: 15M (≥2-of-3 breaking prior-8, already loaded for the index window)
-  // OR H1 (latest close breaking prior-2). Either source counts, per direction → { up, down } presence.
+  // Use only candles that have COMPLETED at/before the cutoff: a candle's stored time is its OPEN, so
+  // the latest usable one opens at cutoff − interval (e.g. at 17:00 the H1 is 16:00→17:00 and the M15
+  // is 16:45→17:00). Without this, replay would pull in the candle that OPENS at the selected time
+  // (ending in the future) — a look-ahead that reads the wrong, not-yet-closed candle.
+  const doneBy = (arr, intMs) => (arr || []).filter((c) => (c.openMs + intMs) <= cutoffMs);
+  const H1_MS = 3600000, M5_MS = 300000;
+  // BoS from the pair's own candles: 15M (≥2-of-3 breaking prior-8) and/or H1 (latest close breaking
+  // prior-2). Either source counts; kept SEPARATE per timeframe so the badge/alert can name which fired.
   PAIRS.forEach((p) => {
-    const d = structureDir(m5by[p]); if (d) structures[p] = d;
-    const m15Bos = bosDirCandles(by[p]);
-    const h1Bos = bosDirH1Prior2(h1by[p]);
-    // Keep the two timeframes SEPARATE so the badge/alert can name which fired (15M, H1, or both).
+    const d = structureDir(doneBy(m5by[p], M5_MS)); if (d) structures[p] = d;
+    const m15Bos = bosDirCandles(doneBy(by[p], M15_MS));
+    const h1Bos = bosDirH1Prior2(doneBy(h1by[p], H1_MS));
     if (m15Bos || h1Bos) bos[p] = { m15: m15Bos || null, h1: h1Bos || null };
   });
   const step = Math.min(5, Math.max(0.001, parseFloat(q.step) || DEFAULT_INDEX_STEP_PP));
