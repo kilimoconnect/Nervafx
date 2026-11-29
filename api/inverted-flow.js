@@ -336,8 +336,13 @@ module.exports = async function handler(req, res) {
         const fromMs = asOfMs - lookbackMs;
         const base = await loadTf(sbC, inst.id, baseTf, { fromIso: iso(fromMs), toIso: iso(asOfMs), withVolume: true });
         const aggregated = !NATIVE_CANDLE_TF[tfReq];
+        // A bucket's t is its OPEN, so [t, t+span). On REPLAY (a past ?asOf) show only buckets that have
+        // COMPLETED by the selected time (t+span ≤ asOf) — e.g. at 17:00 the last 1H candle is 16:00→17:00
+        // and the last 15m is 16:45→17:00 — never the bucket that merely opens at the selected time
+        // (which ends in the future). LIVE (no ?asOf) keeps t ≤ asOf so the current forming candle shows.
+        const isReplay = q.asOf != null && q.asOf !== '';
         const candles = aggregateCandles(base, tfReq)
-          .filter((c) => isFinite(c.t) && c.t <= asOfMs)
+          .filter((c) => isFinite(c.t) && (isReplay ? (c.t + spanMs <= asOfMs) : (c.t <= asOfMs)))
           .map((c) => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }));
         return res.json({
           ok: true, view: 'candles', instrument: inst.id, tf: tfReq, aggregatedFrom: aggregated ? baseTf : undefined,
