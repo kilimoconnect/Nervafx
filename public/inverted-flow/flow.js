@@ -396,13 +396,14 @@
   function renderParticipation(){
     var d=S.data; host.innerHTML='';
     if(!d||!d.ok||!d.series){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
-    var pts=d.series||[], cur=d.current||{sum:0,count:0};
+    var pts=d.series||[], cur=d.current||{sum:0,count:0,bos:0};
     var gapMin=(d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200';
+    var boost=(d.meta&&d.meta.bosBoost)||2;
     var wDays=(d.meta&&d.meta.windowDays)||3;
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap since setup</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
-      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+' (0 when none)</span></div>'
+      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
       +'<div class="cmpMeta">window <b>'+wDays+'d</b> · 15M snapshots · value = sum of the gap-since-setup over every pair with an active setup &amp; gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list) · continuous Renko over '+((d.meta&&d.meta.lookbackDays)||45)+'-day lookback · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     if(pts.length<2){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough 15M snapshots in this window to plot.'; host.appendChild(nb); }
@@ -450,7 +451,7 @@
       function nearest(cx){ if(n<=1)return 0; var i=Math.round((cx-ML)/span*(n-1)); return Math.max(0,Math.min(n-1,i)); }
       if(hit){ hit.addEventListener('mousemove',function(ev){ var r=svg.getBoundingClientRect(); var cx=(ev.clientX-r.left)/r.width*W; var i=nearest(cx); var p=pts[i]; var px=xAt(i);
           cur2.setAttribute('x1',px); cur2.setAttribute('x2',px); cur2.style.display='';
-          tip.style.display=''; tip.innerHTML='<b>'+(p.sum>=0?'+':'')+Number(p.sum).toFixed(3)+' pp</b> participation<br><span class="mut">'+(p.count||0)+' qualifying pair'+(p.count===1?'':'s')+' · '+eatStamp(p.ms)+'</span>';
+          tip.style.display=''; tip.innerHTML='<b>'+(p.sum>=0?'+':'')+Number(p.sum).toFixed(3)+' pp</b> participation<br><span class="mut">'+(p.count||0)+' qualifying pair'+(p.count===1?'':'s')+(p.bos?' · '+p.bos+' ⚡ BoS':'')+' · '+eatStamp(p.ms)+'</span>';
           var rel=px/W*r.width; tip.style.left=Math.max(4,Math.min(r.width-150,rel+8))+'px';
         });
         hit.addEventListener('mouseleave',function(){ cur2.style.display='none'; tip.style.display='none'; });
@@ -464,7 +465,8 @@
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
       h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(pp)</th><th style="width:40%">Share</th></tr></thead><tbody>';
-      cons.forEach(function(c,i){ h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
+      cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">⚡ '+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS ×'+boost+'</span>'):'';
+        h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+bb+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
         +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(3)+'</td>'
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.gap/maxG*100))+'%;background:var(--up)"></span></td></tr>'; });
       h+='</tbody></table>';

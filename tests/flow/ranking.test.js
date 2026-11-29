@@ -241,6 +241,29 @@ test('participationSeries returns [] when there is no usable timeline', () => {
   assert.deepStrictEqual(participationSeries({}, 0.2), []);
 });
 
+test('participationSeries weights a qualifying pair ×bosBoost when its BoS matches the lean', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
+    USD: series(['down', 'down', 'down'], [0, -0.1, -0.3]),   // EUR_USD & GBP_USD lean up vs USD
+    GBP: series(['up', 'up', 'up'], [0, 0.05, 0.1]),
+  };
+  // At i=2 both EUR_USD (gap 0.6) and GBP_USD (gap 0.4) qualify. Give EUR_USD an up-BoS at i=2 only.
+  const bosByBar = { EUR_USD: [null, null, { m15: 'up', h1: null }] };
+  const ser = participationSeries(s, 0.2, { bosByBar, bosBoost: 2 });
+  // EUR_USD 0.6×2 + GBP_USD 0.4×1 = 1.6; two qualifying pairs; one boosted.
+  assert.ok(Math.abs(ser[2].sum - 1.6) < 1e-9, 'boosted sum = 0.6×2 + 0.4');
+  assert.strictEqual(ser[2].count, 2);
+  assert.strictEqual(ser[2].bos, 1, 'one pair in BoS at this bar');
+  // A BoS pointing the WRONG way (against the up lean) does not boost and is not counted.
+  const wrong = participationSeries(s, 0.2, { bosByBar: { EUR_USD: [null, null, { m15: 'down', h1: null }] }, bosBoost: 2 });
+  assert.ok(Math.abs(wrong[2].sum - 1.0) < 1e-9, 'opposing BoS → no boost (0.6 + 0.4)');
+  assert.strictEqual(wrong[2].bos, 0);
+  // Default boost is ×2 when opts omitted entirely → same as the explicit case with no bosByBar: no boost.
+  const plain = participationSeries(s, 0.2);
+  assert.ok(Math.abs(plain[2].sum - 1.0) < 1e-9);
+  assert.strictEqual(plain[2].bos, 0);
+});
+
 test('movementSeries = 1h trailing mean of total currency velocity (Σ|ΔPP|)', () => {
   const s = {
     EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),

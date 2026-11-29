@@ -106,6 +106,46 @@ function bosDirH1Prior2(candles) {
   return null;
 }
 
+// Per-timeline-bar BoS direction for one pair, aligned to the synchronized index timeline (ms =
+// M15 completion times). For each bar it reports { m15, h1 } — the 15M BoS (≥2 of the 3 M15 candles
+// completing at/just before that bar breaking their prior-8) and the H1 BoS (the latest H1 completed
+// by that bar breaking its prior-2). Used to BoS-boost the participation series across history.
+function bosBarsForPair(m15, h1, timelineMs) {
+  const N = timelineMs.length, out = new Array(N).fill(null);
+  const H1_MS = 3600000;
+  // M15: per-candle break dir, then ≥2-of-last-3 at the candle completing on each timeline bar.
+  const s15 = (m15 || []).slice().sort((a, b) => a.openMs - b.openMs);
+  const brk15 = s15.map((c, i, a) => {
+    if (i < BOS_PRIOR) return null;
+    const pr = a.slice(i - BOS_PRIOR, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
+    if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
+    return cl > hi ? 'up' : cl < lo ? 'down' : null;
+  });
+  const idx15 = new Map(); s15.forEach((c, i) => idx15.set(c.openMs + M15_MS, i));
+  const m15DirAt = (ci) => {
+    if (ci == null || ci < BOS_PRIOR + (BOS_CANDIDATES - 1)) return null;
+    let up = 0, dn = 0; for (let k = 0; k < BOS_CANDIDATES; k++) { const d = brk15[ci - k]; if (d === 'up') up++; else if (d === 'down') dn++; }
+    return up >= BOS_MIN_HITS ? 'up' : dn >= BOS_MIN_HITS ? 'down' : null;
+  };
+  // H1: per-candle prior-2 break dir, walked forward by completion time.
+  const s1 = (h1 || []).slice().sort((a, b) => a.openMs - b.openMs);
+  const brkH1 = s1.map((c, i, a) => {
+    if (i < 2) return null;
+    const pr = a.slice(i - 2, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
+    if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
+    return cl > hi ? 'up' : cl < lo ? 'down' : null;
+  });
+  let hp = -1;
+  for (let i = 0; i < N; i++) {
+    const t = timelineMs[i];
+    const m15d = m15DirAt(idx15.has(t) ? idx15.get(t) : null);
+    while (hp + 1 < s1.length && (s1[hp + 1].openMs + H1_MS) <= t) hp++;
+    const h1d = (hp >= 0 && (s1[hp].openMs + H1_MS) <= t) ? brkH1[hp] : null;
+    if (m15d || h1d) out[i] = { m15: m15d || null, h1: h1d || null };
+  }
+  return out;
+}
+
 // Same break-of-structure idea on a currency index line (one value per M15 basket snapshot, no OHLC):
 // the latest value breaks above/below the range of the previous 8 snapshot values.
 function bosDirIndex(observations) {
@@ -247,17 +287,20 @@ async function computeCompareData(sb, q, asOfMs) {
   const cutoffMs = Math.min(asOfMs, built.lastMs);
   // Fixed grid reference = the first synchronized observation of the window (pp 0 there, Renko anchor 0).
   const baselineMs = built.firstMs;
+  const H1_MS = 3600000, M5_MS = 300000;
   // current candlestick structure per pair from recent M5 closes up to the cutoff (EMA20 vs EMA50)
   const m5by = await loadM5Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 2 * DAY_MS), toIso: iso(cutoffMs) }, 8);
-  // H1 candles for the alternative H1/prior-2 BoS (a few days covers the 3 needed with margin).
-  const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 5 * DAY_MS), toIso: iso(cutoffMs) }, 8);
+  // H1 candles for the alternative H1/prior-2 BoS. Loaded across the full lookback (not just the last
+  // few days) so the participation BoS-boost is consistent for every bar in the display window, not only
+  // recent ones. The current-value BoS still reads the latest completed candles, unchanged by the extra
+  // history.
+  const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * H1_MS), toIso: iso(cutoffMs) }, 8);
   const structures = {}, bos = {};
   // Use only candles that have COMPLETED at/before the cutoff: a candle's stored time is its OPEN, so
   // the latest usable one opens at cutoff − interval (e.g. at 17:00 the H1 is 16:00→17:00 and the M15
   // is 16:45→17:00). Without this, replay would pull in the candle that OPENS at the selected time
   // (ending in the future) — a look-ahead that reads the wrong, not-yet-closed candle.
   const doneBy = (arr, intMs) => (arr || []).filter((c) => (c.openMs + intMs) <= cutoffMs);
-  const H1_MS = 3600000, M5_MS = 300000;
   // BoS from the pair's own candles: 15M (≥2-of-3 breaking prior-8) and/or H1 (latest close breaking
   // prior-2). Either source counts; kept SEPARATE per timeframe so the badge/alert can name which fired.
   PAIRS.forEach((p) => {
@@ -296,7 +339,7 @@ async function computeCompareData(sb, q, asOfMs) {
   const ranking = panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
   // pairs ranked by the signed gap since each active opposing-currency setup began.
   const pairRows = rankedSetups(series, structures, bos);
-  return { available: true, built, byPair: by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, panels, ranking, pairRows, series };
+  return { available: true, built, byPair: by, h1ByPair: h1by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, panels, ranking, pairRows, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -391,23 +434,35 @@ module.exports = async function handler(req, res) {
       // set up and their gaps widen. Reuses the compare engine; trailing display window (?days, cap 14).
       const cd = await computeCompareData(sb, { view: 'participation' }, asOfMs);
       if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
-      const full = participationSeries(cd.series, GAP_MIN_PP);
+      // Per-bar BoS direction per pair across the series timeline, so a pair in break-of-structure lifts
+      // participation (its gap is weighted ×BOS_BOOST) consistently through history, not just at "now".
+      const BOS_BOOST = 2;
+      const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
+      const bosByBar = {};
+      PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.byPair[p], cd.h1ByPair[p], timelineMs); });
+      const full = participationSeries(cd.series, GAP_MIN_PP, { bosByBar, bosBoost: BOS_BOOST });
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
       const isWeekendEat = (ms) => { const wd = new Date(ms + 3 * 3600000).getUTCDay(); return wd === 0 || wd === 6; };
       const series = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
-      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0 };
+      const last = series.length ? series[series.length - 1] : { sum: 0, count: 0, bos: 0 };
       // The qualifying pairs that make up the current value, gap-desc (the same set the compare list shows).
+      // A pair whose own BoS points the same way as its setup lean is flagged (and weighted ×BOS_BOOST).
       const contributors = (cd.pairRows || []).filter((r) => r.gap > GAP_MIN_PP)
-        .map((r) => ({ pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap }));
+        .map((r) => {
+          const leanDir = r.leanUp ? 'up' : 'down';
+          const b = r.bos || {};
+          const sources = []; if (b.m15 === leanDir) sources.push('15M'); if (b.h1 === leanDir) sources.push('H1');
+          return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
+        });
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
-        series, current: { sum: last.sum, count: last.count }, contributors,
-        meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP },
+        series, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
+        meta: { resolution: 'M15', step: cd.step, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP, bosBoost: BOS_BOOST },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows). It is ZERO when no pair qualifies, and rises as more pairs set up and their gaps widen = broader participation. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows). A pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + ', so participation rises when pairs break. It is ZERO when no pair qualifies, and rises as more pairs set up, their gaps widen, and they break structure = broader participation. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same series. UNVALIDATED research.',
       });
     }
 

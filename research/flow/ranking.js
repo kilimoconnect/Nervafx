@@ -95,24 +95,32 @@ function rankedSetups(series, structures, bos) {
 
 // Market-participation series: at every point on the shared synchronized timeline, over all pairs
 // whose opposing-currency setup is active AND whose gap is above `gapMin` (the same pairs the compare
-// list shows), the SUM of the signed gap, the COUNT of such pairs, and the SCORE = sum ÷ count — the
-// AVERAGE gap per qualifying pair. The score reads as the typical depth of a live setup, independent
-// of how many there are. Returns one point per timeline snapshot: [{ ms, sum, count, score }].
+// list shows), the SUM of the (optionally BoS-boosted) signed gap, the COUNT of such pairs, and the
+// number with a trend-direction BoS. Participation rises with more pairs, deeper gaps, and — when a
+// per-bar BoS map is supplied — a BoS in the lean direction, which multiplies that pair's gap by
+// `bosBoost` (default 2). So a confirmed break of structure lifts participation.
 //   series: { CCY: { ms:[...], pp:[...], dir:[...] } }  index-aligned (same ms grid for every currency).
-function participationSeries(series, gapMin) {
+//   opts.bosByBar: { PAIR: [ {m15,h1}|null, ... ] }  per-timeline-bar BoS direction (optional).
+//   opts.bosBoost: multiplier applied to a pair's gap on a lean-direction BoS bar (default 2).
+// Returns one point per snapshot: [{ ms, sum, count, bos, score }] (score = sum ÷ count, avg).
+function participationSeries(series, gapMin, opts) {
   series = series || {};
   gapMin = (gapMin == null) ? GAP_MIN_PP : gapMin;
+  opts = opts || {};
+  const bosByBar = opts.bosByBar || null;
+  const bosBoost = (opts.bosBoost != null) ? opts.bosBoost : 2;
   // Canonical timeline = the longest available currency's ms (all share the synchronized grid).
   let ms = null;
   Object.keys(series).forEach((c) => { const s = series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; });
   if (!ms || ms.length < 2) return [];
   const N = ms.length;
-  const sum = new Array(N).fill(0), count = new Array(N).fill(0);
+  const sum = new Array(N).fill(0), count = new Array(N).fill(0), bos = new Array(N).fill(0);
   PAIRS.forEach((pair) => {
     const pq = pair.split('_'), b = pq[0], q = pq[1];
     const sb = series[b], sq = series[q];
     if (!sb || !sq || !sb.dir || !sq.dir) return;
     const n = Math.min(sb.dir.length, sq.dir.length, N);
+    const pairBos = bosByBar ? bosByBar[pair] : null;
     let lean = null, startIdx = -1;
     for (let i = 0; i < n; i++) {
       const db = sb.dir[i], dq = sq.dir[i];
@@ -123,10 +131,15 @@ function participationSeries(series, gapMin) {
       const baseUp = (lean === 'up');
       const gs = baseUp ? sb : sq, rs = baseUp ? sq : sb;
       const gap = (gs.pp[i] - gs.pp[startIdx]) - (rs.pp[i] - rs.pp[startIdx]);
-      if (gap > gapMin) { sum[i] += gap; count[i] += 1; }
+      if (gap > gapMin) {
+        let w = 1;
+        const bb = pairBos ? pairBos[i] : null;
+        if (bb && (bb.m15 === curLean || bb.h1 === curLean)) { w = bosBoost; bos[i] += 1; }
+        sum[i] += gap * w; count[i] += 1;
+      }
     }
   });
-  return ms.map((m, i) => ({ ms: m, sum: sum[i], count: count[i], score: count[i] ? sum[i] / count[i] : 0 }));
+  return ms.map((m, i) => ({ ms: m, sum: sum[i], count: count[i], bos: bos[i], score: count[i] ? sum[i] / count[i] : 0 }));
 }
 
 // Market-MOVEMENT participation: the metric that empirically best explains (and best anticipates)
