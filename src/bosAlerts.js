@@ -58,7 +58,9 @@ async function runBosAlerts(sb, opts = {}) {
   const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
   if (!cd.available) return finish({ ok: true, available: false, reason: cd.reason });
   const asOfUtc = iso(cd.cutoffMs);
-  const candidates = alertable(cd.pairRows);
+  // Use the forming-gated set (same rows the 8-Index Compare list shows): each currency's forming brick
+  // must match its closed brick, so a pair that has started pulling back does not alert.
+  const candidates = alertable(cd.pairRowsGated || cd.pairRows);
   if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no aligned+BoS pairs' });
 
   // 2) De-dup against what already fired today (EAT): one alert per pair+direction per EAT day.

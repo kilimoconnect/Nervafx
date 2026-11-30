@@ -352,7 +352,7 @@
   // ========================= SVG RENDER (compare) =========================
   function renderCompare(){
     var d=S.data;
-    if(!d.ok||!d.panels){ host.innerHTML='<div class="banner warn">'+esc(d.reason||'Comparison unavailable')+'</div>'; return; }
+    if(!d||!d.ok||!d.panels){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Comparison unavailable')+'</div>'; return; }
     // common vertical scale across panels (pp)
     var vMin=Infinity,vMax=-Infinity;
     d.panels.forEach(function(p){ if(!p.flow)return; var L=layout(p.flow); if(L.vMin<vMin)vMin=L.vMin; if(L.vMax>vMax)vMax=L.vMax; });

@@ -53,9 +53,14 @@ function dirSeries(observations, events) {
 //   bos: { PAIR: {m15:'up'|'down'|null, h1:'up'|'down'|null} }  break of structure per timeframe — 15M
 //        (≥2-of-3-prior-8) and/or H1 (prior-2), kept separate so a badge/alert can name which fired.
 //        (Legacy shapes {up,down} and a scalar direction are still accepted.)
+//   formingDirs: { CCY: 'up'|'down'|null }  each currency's CURRENT forming-brick direction (which way
+//        the in-progress brick is heading from the last confirmed close). When supplied, a pair only
+//        qualifies if BOTH currencies' forming brick is the SAME colour as their closed brick — the
+//        green (bought) currency must still be forming UP and the red (sold) currency still forming
+//        DOWN. This drops setups where a currency has already started pulling back. Omitted = no gate.
 // Returns rows [{ pair, strong, weak, leanUp, dir, gap, setupStartMs, struct, bos }] for pairs with an
 // ACTIVE setup at the cutoff (last index), sorted by gap desc then pair name (deterministic).
-function rankedSetups(series, structures, bos) {
+function rankedSetups(series, structures, bos, formingDirs) {
   structures = structures || {};
   bos = bos || {};
   series = series || {};
@@ -81,6 +86,12 @@ function rankedSetups(series, structures, bos) {
     const last = N - 1;
     const baseUp = (lean === 'up');
     const green = baseUp ? b : q, red = baseUp ? q : b;
+    // Forming-brick gate: the in-progress brick of each currency must match its last closed brick —
+    // the green (bought) currency still forming UP and the red (sold) currency still forming DOWN.
+    // A currency that has begun pulling back (forming the opposite colour) disqualifies the pair.
+    if (formingDirs) {
+      if (formingDirs[green] !== 'up' || formingDirs[red] !== 'down') return;
+    }
     const gs = series[green], rs = series[red];
     const gap = (gs.pp[last] - gs.pp[startIdx]) - (rs.pp[last] - rs.pp[startIdx]);
     rows.push({
@@ -99,9 +110,12 @@ function rankedSetups(series, structures, bos) {
 // number with a trend-direction BoS. Participation rises with more pairs, deeper gaps, and — when a
 // per-bar BoS map is supplied — a BoS in the lean direction, which multiplies that pair's gap by
 // `bosBoost` (default 2). So a confirmed break of structure lifts participation.
-//   series: { CCY: { ms:[...], pp:[...], dir:[...] } }  index-aligned (same ms grid for every currency).
+//   series: { CCY: { ms:[...], pp:[...], dir:[...], formDir:[...] } }  index-aligned (same ms grid).
 //   opts.bosByBar: { PAIR: [ {m15,h1}|null, ... ] }  per-timeline-bar BoS direction (optional).
 //   opts.bosBoost: multiplier applied to a pair's gap on a lean-direction BoS bar (default 2).
+//   opts.requireForming: when true, a pair only counts at a bar where BOTH currencies' FORMING brick
+//        matches their closed brick (green forming up, red forming down) — the same gate the 8-Index
+//        Compare list uses. Needs series[ccy].formDir. Off by default (back-compatible).
 // Returns one point per snapshot: [{ ms, sum, count, bos, score }] (score = sum ÷ count, avg).
 function participationSeries(series, gapMin, opts) {
   series = series || {};
@@ -109,6 +123,7 @@ function participationSeries(series, gapMin, opts) {
   opts = opts || {};
   const bosByBar = opts.bosByBar || null;
   const bosBoost = (opts.bosBoost != null) ? opts.bosBoost : 2;
+  const requireForming = !!opts.requireForming;
   // Canonical timeline = the longest available currency's ms (all share the synchronized grid).
   let ms = null;
   Object.keys(series).forEach((c) => { const s = series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; });
@@ -130,6 +145,9 @@ function participationSeries(series, gapMin, opts) {
       if (lean !== curLean) { lean = curLean; startIdx = i; }
       const baseUp = (lean === 'up');
       const gs = baseUp ? sb : sq, rs = baseUp ? sq : sb;
+      // Forming gate (same concept as the 8-Index Compare list): the green currency must still be
+      // forming up and the red currency still forming down at this bar, else the pair does not count.
+      if (requireForming && !(gs.formDir && rs.formDir && gs.formDir[i] === 'up' && rs.formDir[i] === 'down')) continue;
       const gap = (gs.pp[i] - gs.pp[startIdx]) - (rs.pp[i] - rs.pp[startIdx]);
       if (gap > gapMin) {
         let w = 1;

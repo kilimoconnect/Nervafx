@@ -107,6 +107,24 @@ test('a negative-gap setup still qualifies (lean lost ground)', () => {
   assert.ok(Math.abs(r.gap + 0.2) < 1e-9, 'gap = −0.2 pp');
 });
 
+test('forming-brick gate: a pair qualifies only when BOTH currencies form the same colour as their close', () => {
+  // EUR up / USD down → active up-lean setup (buy EUR_USD), gap 0.6.
+  const s = {
+    EUR: series(['up', 'up'], [0, 0.3]),
+    USD: series(['down', 'down'], [0, -0.3]),
+  };
+  // Both forming the same way as their closed brick → qualifies.
+  assert.ok(rowFor(rankedSetups(s, {}, {}, { EUR: 'up', USD: 'down' }), 'EUR_USD'), 'both forming aligned → listed');
+  // EUR has started pulling back (forming down though closed up) → dropped.
+  assert.strictEqual(rowFor(rankedSetups(s, {}, {}, { EUR: 'down', USD: 'down' }), 'EUR_USD'), undefined, 'green currency forming the wrong colour → excluded');
+  // USD forming up (not continuing down) → dropped.
+  assert.strictEqual(rowFor(rankedSetups(s, {}, {}, { EUR: 'up', USD: 'up' }), 'EUR_USD'), undefined, 'red currency forming the wrong colour → excluded');
+  // A null forming direction (undeclared) also fails the gate.
+  assert.strictEqual(rowFor(rankedSetups(s, {}, {}, { EUR: 'up', USD: null }), 'EUR_USD'), undefined, 'missing forming direction → excluded');
+  // Omitting formingDirs entirely leaves the pair listed (gate not applied — back-compatible).
+  assert.ok(rowFor(rankedSetups(s, {}, {}), 'EUR_USD'), 'no formingDirs → gate skipped');
+});
+
 test('rows sort by gap descending, then pair name', () => {
   const s = {
     EUR: series(['up', 'up'], [0, 0.4]),
@@ -239,6 +257,30 @@ test('participationSeries sums the gaps of only the pairs above +0.200 pp at eac
 
 test('participationSeries returns [] when there is no usable timeline', () => {
   assert.deepStrictEqual(participationSeries({}, 0.2), []);
+});
+
+test('participationSeries requireForming: a pair counts only on bars where both forming bricks match', () => {
+  // EUR up / USD down → active up-lean; EUR_USD gap at i=2 is 0.6 (> 0.2).
+  const mk = (dir, pp, form) => { const s = series(dir, pp); s.formDir = form; return s; };
+  const base = {
+    EUR: mk(['up', 'up', 'up'], [0, 0.1, 0.3], ['up', 'up', 'up']),
+    USD: mk(['down', 'down', 'down'], [0, -0.1, -0.3], ['down', 'down', 'down']),
+  };
+  // Both forming aligned at i=2 → the pair counts (sum 0.6, count 1).
+  let ser = participationSeries(base, 0.2, { requireForming: true });
+  assert.strictEqual(ser[2].count, 1);
+  assert.ok(Math.abs(ser[2].sum - 0.6) < 1e-9);
+  // EUR forming pulls back (down) at i=2 → the pair is skipped that bar (0, 0).
+  const pulled = {
+    EUR: mk(['up', 'up', 'up'], [0, 0.1, 0.3], ['up', 'up', 'down']),
+    USD: mk(['down', 'down', 'down'], [0, -0.1, -0.3], ['down', 'down', 'down']),
+  };
+  ser = participationSeries(pulled, 0.2, { requireForming: true });
+  assert.strictEqual(ser[2].count, 0, 'forming pullback drops the pair at that bar');
+  assert.strictEqual(ser[2].sum, 0);
+  // Without requireForming the same pulled-back series still counts it (gate off by default).
+  ser = participationSeries(pulled, 0.2);
+  assert.strictEqual(ser[2].count, 1, 'gate off → counted regardless of forming');
 });
 
 test('participationSeries weights a qualifying pair ×bosBoost when its BoS matches the lean', () => {

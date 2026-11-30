@@ -323,10 +323,25 @@ async function computeCompareData(sb, q, asOfMs) {
     r.lastIndexValue = io.observations[io.observations.length - 1].raw;
     r.lastPp = io.observations[io.observations.length - 1].value;
     r.bosDir = bosDirIndex(io.observations);
+    const dir = dirSeries(io.observations, r.events);
+    // per-bar FORMING direction: the current value vs the last confirmed close at that bar — above the
+    // close level → forming up (green), below → forming down (red), exactly at it → the just-closed
+    // direction. Parallels dirSeries, tracking the last confirmed close UNIT instead of the direction.
+    const closeU = new Array(io.observations.length).fill(0);
+    { let ei = 0, cu = 0;
+      for (let i = 0; i < io.observations.length; i++) {
+        const t = io.observations[i].ms;
+        while (ei < r.events.length && r.events[ei].ms <= t) { const lv = r.events[ei].levels; if (lv && lv.length) cu = lv[lv.length - 1].closeUnit; ei++; }
+        closeU[i] = cu;
+      } }
+    const formDir = io.observations.map((o, i) => {
+      const vu = o.value / step, eps = 1e-6;
+      return vu > closeU[i] + eps ? 'up' : vu < closeU[i] - eps ? 'down' : (dir[i] || null);
+    });
     series[ccy] = {
       ms: io.observations.map((o) => o.ms),
       pp: io.observations.map((o) => o.value),
-      dir: dirSeries(io.observations, r.events),
+      dir, formDir,
     };
     return {
       currency: ccy, available: true, reason: null,
@@ -337,9 +352,21 @@ async function computeCompareData(sb, q, asOfMs) {
   });
   // currency cards ranked by index value at the cutoff (partial moves count).
   const ranking = panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
-  // pairs ranked by the signed gap since each active opposing-currency setup began.
+  // Each currency's CURRENT forming-brick direction = the last bar of its per-bar forming series. A pair
+  // only qualifies when both currencies' forming brick is the same colour as their closed brick.
+  const formingDirs = {};
+  CURRENCIES.forEach((ccy) => {
+    const s = series[ccy];
+    formingDirs[ccy] = (s && s.formDir && s.formDir.length) ? s.formDir[s.formDir.length - 1] : null;
+  });
+  // pairs ranked by the signed gap since each active opposing-currency setup began. Two sets:
+  //   pairRows       — the raw opposing-currency setups (closed-brick direction only). Used by the
+  //                    Participation breadth metric, whose series is computed the same (ungated) way.
+  //   pairRowsGated  — only setups where each currency's forming brick matches its closed brick (no
+  //                    currency pulling back). This is the 8-Index Compare list and the alert set.
   const pairRows = rankedSetups(series, structures, bos);
-  return { available: true, built, byPair: by, h1ByPair: h1by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, panels, ranking, pairRows, series };
+  const pairRowsGated = rankedSetups(series, structures, bos, formingDirs);
+  return { available: true, built, byPair: by, h1ByPair: h1by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -422,8 +449,8 @@ module.exports = async function handler(req, res) {
         ok: true, version: FLOW_VERSION, mode, view: 'compare',
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
         meta: { kind: 'index', step: cd.step, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
-        coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, pairRows: cd.pairRows,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell). Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the 15M (≥2 of the last 3 M15 closes beyond their prior-8 range) and/or the H1 (latest H1 close beyond its prior-2 range), and the badge names which fired (15M, H1, or both). Each panel keeps its own activity axis. No orders.',
+        coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell) AND each currency\'s FORMING brick is the same colour as its closed brick (neither currency has started pulling back). Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the 15M (≥2 of the last 3 M15 closes beyond their prior-8 range) and/or the H1 (latest H1 close beyond its prior-2 range), and the badge names which fired (15M, H1, or both). Each panel keeps its own activity axis. No orders.',
       });
     }
 
@@ -440,7 +467,9 @@ module.exports = async function handler(req, res) {
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
       const bosByBar = {};
       PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.byPair[p], cd.h1ByPair[p], timelineMs); });
-      const full = participationSeries(cd.series, GAP_MIN_PP, { bosByBar, bosBoost: BOS_BOOST });
+      // requireForming: a pair counts at a bar only when both currencies' forming brick matches their
+      // closed brick — the SAME qualification concept the 8-Index Compare list uses.
+      const full = participationSeries(cd.series, GAP_MIN_PP, { bosByBar, bosBoost: BOS_BOOST, requireForming: true });
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
@@ -456,9 +485,10 @@ module.exports = async function handler(req, res) {
       const partStep = Math.min(2, Math.max(0.05, parseFloat(q.step) || 0.5));
       const obs = pts.map((pt) => ({ value: pt.sum, ms: pt.ms }));
       const flow = runBlocks(obs, { step: partStep, precision: 3, intervalMs: M15_MS });
-      // The qualifying pairs that make up the current value, gap-desc (the same set the compare list shows).
+      // The qualifying pairs that make up the current value, gap-desc — the SAME forming-gated set the
+      // 8-Index Compare list shows, so the contributor list matches the (now forming-gated) series.
       // A pair whose own BoS points the same way as its setup lean is flagged (and weighted ×BOS_BOOST).
-      const contributors = (cd.pairRows || []).filter((r) => r.gap > GAP_MIN_PP)
+      const contributors = (cd.pairRowsGated || []).filter((r) => r.gap > GAP_MIN_PP)
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
           const b = r.bos || {};
