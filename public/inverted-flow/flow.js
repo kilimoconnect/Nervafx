@@ -432,69 +432,57 @@
     if(param&&param.time!=null){ t=param.time; obj=PLW.byTime[t]; }
     if(!obj){ var keys=Object.keys(PLW.byTime); if(keys.length){ t=keys[keys.length-1]; obj=PLW.byTime[t]; } }
     if(!obj){ leg.innerHTML=''; return; }
-    var up=obj.c>=obj.o;
-    leg.innerHTML='<b class="'+(up?'up':'dn')+'">'+(obj.forming?'forming':(up?'▲ up':'▼ down'))+'</b> '
-      +'<b>'+obj.c.toFixed(3)+' pp</b> participation · range '+obj.lo.toFixed(3)+'…'+obj.hi.toFixed(3)
-      +' · <span class="mut">'+obj.act+' 15M snapshot'+(obj.act===1?'':'s')+' · '+eatStamp(obj.ms)+'</span>';
+    var boost=(S.data&&S.data.meta&&S.data.meta.bosBoost)||2;
+    leg.innerHTML='<b>'+Number(obj.v).toFixed(3)+' pp</b> participation · '
+      +'<span class="mut">Σ gap of <b>'+(obj.count||0)+'</b> pair'+(obj.count===1?'':'s')
+      +(obj.bos?' · <b>'+obj.bos+'</b> ⚡ BoS ×'+boost:'')+' · '+eatStamp(obj.ms)+'</span>';
   }
-  function partChart(flow){
+  // Participation drawn as a continuous LINE over time: value = Σ signed gap across the qualifying
+  // pairs (BoS pairs ×boost), 0 when none. Real EAT time on the x-axis (weekends already dropped).
+  function partChart(line){
     var box=document.getElementById('partchartbox'); if(!box)return;
     if(!window.LightweightCharts){ box.innerHTML='<div class="banner warn">Chart library unavailable.</div>'; return; }
     destroyPLW();
-    // TIME REMOVED: bricks get CONSECUTIVE ordinal timestamps (1,2,3,…) so lightweight-charts spaces
-    // them equally with no gaps — a brick is a unit of price MOVEMENT, not a slot on the clock. The
-    // ordinal is mapped back to the real EAT time for the axis labels, tooltip and crosshair only.
-    var idxMs={};
-    function fmtTick(t){ var ms=idxMs[t]; return ms?lwEatTick(Math.floor(ms/1000)):''; }
-    function fmtFull(t){ var ms=idxMs[t]; return ms?eatStamp(ms):''; }
     var chart=LightweightCharts.createChart(box,{ width:box.clientWidth, height:box.clientHeight||440,
       layout:{background:{color:'transparent'},textColor:'#94a3b8',fontFamily:'Inter, sans-serif'},
       grid:{vertLines:{color:'rgba(42,49,72,.45)'},horzLines:{color:'rgba(42,49,72,.45)'}},
-      rightPriceScale:{borderColor:'#2a3148',scaleMargins:{top:0.08,bottom:0.18}},
-      timeScale:{borderColor:'#2a3148',timeVisible:true,secondsVisible:false,tickMarkFormatter:fmtTick,rightOffset:3,minBarSpacing:3},
-      localization:{timeFormatter:fmtFull}, crosshair:{mode:0} });
-    var candle=chart.addCandlestickSeries({upColor:'#16c784',downColor:'#f6465d',borderVisible:false,wickUpColor:'rgba(22,199,132,.9)',wickDownColor:'rgba(246,70,93,.9)',priceFormat:{type:'price',precision:3,minMove:0.001}});
-    var vol=chart.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'vol',lastValueVisible:false});
-    chart.priceScale('vol').applyOptions({scaleMargins:{top:0.86,bottom:0}});
-    var candles=[],vols=[],byTime={},t=0;
-    function push(o,c,hi,lo,ms,act,forming){ t+=1; idxMs[t]=ms;
-      candles.push({time:t,open:o,high:Math.max(hi,o,c),low:Math.min(lo,o,c),close:c});
-      vols.push({time:t,value:act,color:forming?'rgba(148,163,184,.5)':(c>=o?'rgba(22,199,132,.55)':'rgba(246,70,93,.55)')});
-      byTime[t]={o:o,c:c,hi:hi,lo:lo,act:act,forming:forming,ms:ms}; }
-    (flow.events||[]).forEach(function(ev){ push(ev.levels[0].open, ev.levels[ev.levels.length-1].close, ev.obsHigh, ev.obsLow, ev.ms, ev.activity, false); });
-    if(flow.forming){var f=flow.forming; push(f.startValue, f.latest.value, f.obsHigh, f.obsLow, f.latest.ms, f.activity, true);}
-    candle.setData(candles); vol.setData(vols);
+      rightPriceScale:{borderColor:'#2a3148',scaleMargins:{top:0.10,bottom:0.06}},
+      timeScale:{borderColor:'#2a3148',timeVisible:true,secondsVisible:false,tickMarkFormatter:lwEatTick,rightOffset:3,minBarSpacing:2},
+      localization:{timeFormatter:lwEatFull}, crosshair:{mode:0} });
+    var area=chart.addAreaSeries({lineColor:'#38bdf8',topColor:'rgba(56,189,248,.26)',bottomColor:'rgba(56,189,248,.02)',lineWidth:2,priceLineVisible:false,crosshairMarkerVisible:true,baseLineVisible:false,priceFormat:{type:'price',precision:3,minMove:0.001}});
+    var pts=[],byTime={},lastT=-Infinity;
+    line.forEach(function(p){ var t=Math.floor(p.t/1000); if(t<=lastT)t=lastT+1; lastT=t; pts.push({time:t,value:p.v}); byTime[t]={v:p.v,count:p.count,bos:p.bos,ms:p.t}; });
+    area.setData(pts);
     var resize=function(){var b=document.getElementById('partchartbox'); if(b&&PLW&&PLW.chart)PLW.chart.applyOptions({width:b.clientWidth,height:b.clientHeight});};
     window.addEventListener('resize',resize);
-    PLW={chart:chart,candle:candle,vol:vol,resize:resize,byTime:byTime};
+    PLW={chart:chart,area:area,resize:resize,byTime:byTime};
     chart.timeScale().fitContent();
     chart.subscribeCrosshairMove(function(param){ partLegend(param); });
     partLegend(null);
   }
   function renderParticipation(){
     var d=S.data; destroyPLW(); host.innerHTML='';
-    if(!d||!d.ok||!d.flow){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
-    var flow=d.flow, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
+    if(!d||!d.ok||!d.line){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
+    var line=d.line, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
     var gapMin=(meta.gapMin!=null)?Number(meta.gapMin).toFixed(3):'0.200';
     var boost=meta.bosBoost||2; var wDays=meta.windowDays||3;
-    var step=(meta.step!=null)?Number(meta.step).toFixed(3):'0.500';
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Renko (movement, not time)</h3>'
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ranked pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
       +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · brick = <b>'+step+'&nbsp;pp</b> of participation · <b>time removed</b> — a brick forms only when participation moves one step · width = 15M snapshots the move took · value = Σ gap over pairs with gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list) · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over pairs with gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list), BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
-    var hasBricks=flow&&flow.ok&&((flow.events&&flow.events.length)||flow.forming);
-    if(!hasBricks){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Not enough participation movement in this window to form a brick (participation held within one '+step+' pp step).'; host.appendChild(nb); }
+    var hasLine=line&&line.length;
+    if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
     else {
       var wrap=document.createElement('div'); wrap.className='chartwrap';
       var box=document.createElement('div'); box.id='partchartbox'; wrap.appendChild(box);
       var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
       host.appendChild(wrap);
       var cap=document.createElement('div'); cap.className='flowcap';
-      cap.textContent='Each brick = one '+step+' pp step of participation. Time is removed — the x-axis advances only when participation actually moves, so quiet stretches collapse. Wicks = observed participation range in that move; lower panel = how many 15M snapshots it took (the time cost). Drag to pan · wheel to zoom.';
+      cap.textContent='Participation over time = the SUM of the gap-since-setup across the qualifying pairs (the 8-Index Compare list), BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
       host.appendChild(cap);
-      partChart(flow);
+      partChart(line);
     }
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];

@@ -479,15 +479,10 @@ module.exports = async function handler(req, res) {
       const isWeekendEat = (ms) => { const wd = new Date(ms + 3 * 3600000).getUTCDay(); return wd === 0 || wd === 6; };
       const pts = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
       const last = pts.length ? pts[pts.length - 1] : { sum: 0, count: 0, bos: 0 };
-      // RENKO ON PARTICIPATION ITSELF — remove time (it is noise). Feed the participation VALUE into the
-      // same inverted-flow block engine: a new brick appears only when participation moves by one step,
-      // so quiet stretches collapse and the x-axis advances on movement, not on the clock. Brick height =
-      // one step of participation; brick width (activity) = how many 15M snapshots it took to move that
-      // far = the time/noise cost of the move. Anchor = the window's opening value, so the grid tracks
-      // movement from where the window starts.
-      const partStep = Math.min(2, Math.max(0.05, parseFloat(q.step) || 0.5));
-      const obs = pts.map((pt) => ({ value: pt.sum, ms: pt.ms }));
-      const flow = runBlocks(obs, { step: partStep, precision: 3, intervalMs: M15_MS });
+      // Draw the participation VALUE itself as a continuous line over time: at each M15 snapshot it is
+      // the SUM of the signed gap-since-setup across the qualifying pairs (the 8-Index Compare list),
+      // BoS pairs weighted ×BOS_BOOST. It is 0 when no pair qualifies — shown as a flat 0, not hidden.
+      const line = pts.map((pt) => ({ t: pt.ms, v: pt.sum, count: pt.count, bos: pt.bos || 0 }));
       // The qualifying pairs that make up the current value, gap-desc — the SAME forming-gated set the
       // 8-Index Compare list shows, so the contributor list matches the (now forming-gated) series.
       // A pair whose own BoS points the same way as its setup lean is flagged (and weighted ×BOS_BOOST).
@@ -499,12 +494,12 @@ module.exports = async function handler(req, res) {
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
         });
       return res.json({
-        ok: true, version: FLOW_VERSION, mode, view: 'participation',
+        ok: true, version: FLOW_VERSION, mode, view: 'participation', render: 'line',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
-        flow, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
-        meta: { kind: 'participation', resolution: 'M15', step: partStep, lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
+        line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
+        meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: GAP_MIN_PP, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation, Renko-style: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows); a pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + '. This VALUE is then drawn as Renko bricks (step ' + partStep.toFixed(3) + ' pp): TIME is removed — a brick forms only when participation moves one step, so quiet periods collapse and width = the number of 15M snapshots the move took. Magnitude of participation, NOT direction or a trade signal. Continuous Renko over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same bricks. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap exceeds +' + GAP_MIN_PP.toFixed(3) + ' pp (the same pairs the 8-Index Compare list shows); a pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 
