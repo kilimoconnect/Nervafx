@@ -422,20 +422,23 @@ module.exports = async function handler(req, res) {
         });
       }
 
-      // index — no OHLC exists, so aggregate the zero-sum index-value (pp) series into TF buckets.
-      const effTf = tfReq === '5m' ? '15m' : tfReq;  // index native resolution is M15
+      // An index is ONE computed value per M15 basket snapshot — there is no intrabar OHLC or
+      // volume at ANY timeframe. Aggregating it into candles therefore produces single-point "dot"
+      // bricks at 5m/15m and paper-thin ones at 30m (exactly the dots reported). Render the index as
+      // a continuous LINE of its value instead; the timeframe selector controls how much history
+      // (lookback / zoom) is shown, not a fake candle granularity.
+      const effTf = tfReq === '5m' ? '15m' : tfReq;  // only used to map the lookback window
       const sbI = getClient();
       const day = await loadIndexWindow(sbI, { days: TF_INDEX_DAYS[effTf] || 20 }, asOfMs);
-      if (!day.built.ok) return res.json({ ok: true, view: 'candles', available: false, reason: day.built.reason, instrument: inst.id, tf: effTf });
+      if (!day.built.ok) return res.json({ ok: true, view: 'candles', available: false, reason: day.built.reason, instrument: inst.id, tf: tfReq });
       const io = indexObs(day.built, inst.currency, day.baselineMs, day.cutoffMs);
-      if (!io.ok) return res.json({ ok: true, view: 'candles', available: false, reason: io.reason, instrument: inst.id, tf: effTf });
-      const candles = aggregateIndexCandles(io.observations, effTf);
+      if (!io.ok) return res.json({ ok: true, view: 'candles', available: false, reason: io.reason, instrument: inst.id, tf: tfReq });
+      const line = io.observations.map((o) => ({ t: o.ms, v: o.value }));
       return res.json({
-        ok: true, view: 'candles', instrument: inst.id, tf: effTf,
-        clampedFrom: tfReq !== effTf ? tfReq : undefined,
-        meta: { kind: 'index', label: inst.label, currency: inst.currency, precision: 3, resolution: effTf, valueLabel: '% from baseline (pp)' },
-        candles,
-        disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index aggregated to ' + effTf + ' from M15 basket snapshots (no intrabar range exists for an index). No orders.',
+        ok: true, view: 'candles', render: 'line', instrument: inst.id, tf: tfReq,
+        meta: { kind: 'index', label: inst.label, currency: inst.currency, precision: 3, resolution: 'M15', valueLabel: '% from baseline (pp)' },
+        line,
+        disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index — one value per M15 basket snapshot, drawn as a continuous line (an index has no intrabar OHLC or volume at any timeframe). No orders.',
       });
     }
 

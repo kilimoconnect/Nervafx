@@ -237,6 +237,7 @@
       if(rev&&S.showReversals){var t=candles[candles.length-1].time;markers.push({time:t,position:rev.dir==='up'?'belowBar':'aboveBar',color:rev.dir==='up'?'#16c784':'#f6465d',shape:rev.dir==='up'?'arrowUp':'arrowDown',text:(rev.dir==='up'?'Upward':'Downward')+' reversal · '+fmtVal(rev.close,meta)});}
     });
     if(flow.forming){var f=flow.forming;pushCandle(f.startValue,f.latest.value,f.obsHigh,f.obsLow,f.latest.ms,f.activity,true,null);}
+    if(LW.line)LW.line.setData([]);   // leaving the index line view → clear it
     LW.byTime=byTime;
     LW.candle.applyOptions({priceFormat:{type:'price',precision:prec,minMove:Math.pow(10,-prec)}});
     LW.candle.setData(candles);
@@ -266,8 +267,30 @@
       drawCandles(j,meta,prec,built,key);
     }).catch(function(e){ if(S._candleReq===key){ var l=document.getElementById('lwlegend'); if(l)l.innerHTML='<b>Candles failed:</b> '+esc(e.message||'load error'); } });
   }
+  function ensureLineSeries(){
+    if(LW.line)return;
+    LW.line=LW.chart.addLineSeries({color:'#38bdf8',lineWidth:2,lastValueVisible:true,priceLineVisible:false,crosshairMarkerVisible:true});
+  }
+  // Index "Candles" view: an index has one value per M15 snapshot and NO intrabar OHLC/volume,
+  // so it is drawn as a continuous value line (never single-point dot bricks) at every timeframe.
+  function drawIndexLine(j,meta,prec,built,key){
+    ensureLineSeries();
+    LW.candle.setData([]);LW.vol.setData([]);LW.candle.setMarkers([]);
+    var pts=[],byTime={},lastT=-Infinity;
+    j.line.forEach(function(p){ var t=Math.floor(p.t/1000); if(t<=lastT)t=lastT+1; lastT=t; pts.push({time:t,value:p.v}); byTime[t]={o:p.v,c:p.v,hi:p.v,lo:p.v,act:null,forming:false,line:true}; });
+    LW.byTime=byTime;
+    LW.line.applyOptions({priceFormat:{type:'price',precision:prec,minMove:Math.pow(10,-prec)}});
+    LW.line.setData(pts);
+    var lwkey='L|'+key;
+    if(built||lwkey!==LWkey){ LW.chart.timeScale().fitContent(); LWkey=lwkey; }
+    var cap=document.getElementById('flowcap');
+    if(cap) cap.textContent=(j.meta&&j.meta.currency||meta.currency||'')+' index — continuous line of the zero-sum value (one point per M15 basket snapshot). An index has no intrabar OHLC or volume, so it is drawn as a line at every timeframe; the timeframe selector sets how much history is shown. Drag to pan · wheel to zoom.';
+    updateLegend(null);
+  }
   function drawCandles(j,meta,prec,built,key){
     if(!LW)return;
+    if(j&&j.render==='line'&&j.line&&j.line.length){ drawIndexLine(j,meta,prec,built,key); return; }
+    if(LW.line)LW.line.setData([]);   // leaving the index line view → clear it
     if(!j||j.available===false||!j.candles||!j.candles.length){
       var l=document.getElementById('lwlegend'); if(l)l.innerHTML='<b>'+esc(meta.label||S.instrument)+'</b> · no candles'+(j&&j.reason?' ('+esc(j.reason)+')':'');
       LW.candle.setData([]);LW.vol.setData([]);LW.candle.setMarkers([]);LW.byTime={}; return;
@@ -298,6 +321,10 @@
     var info=null, t=param&&param.time;
     if(t!=null&&LW.byTime[t])info=LW.byTime[t];
     if(!info){var ks=Object.keys(LW.byTime);if(!ks.length){leg.innerHTML='';return;}info=LW.byTime[ks[ks.length-1]];}
+    if(info.line){
+      leg.innerHTML='<b>'+esc(meta.label||S.instrument)+'</b> · <span class="muted">index value</span><br>'+fmtVal(info.c,meta);
+      return;
+    }
     if(info.candle){
       var cu=info.c>=info.o;
       leg.innerHTML='<b>'+esc(meta.label||S.instrument)+'</b> · <b class="'+(cu?'up':'dn')+'">'+(cu?'up':'down')+'</b>'
