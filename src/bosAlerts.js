@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * Inverted Flow "aligned pair + 15M Break of Structure" email-alert core.
+ * Inverted Flow "setup pair + Break of Structure" email-alert core.
  *
  * Shared by api/cron-bos-alerts.js (standalone endpoint, for dry runs) and the scheduled pipeline
  * (src/updater.js, run by the GitHub Action every ~15 min — fires on the trigger that already runs,
- * no separate schedule or secret). Emails the aligned+BoS set (same ⚡ badge set as the page) to the
+ * no separate schedule or secret). Emails the BoS set (same ⚡ badge set as the page) to the
  * admin-managed recipients. A send is TRIGGERED when at least one pair+direction newly qualifies for
  * the EAT day (deduped so an unchanged list is not re-emailed every tick), and the email then lists
- * the FULL current aligned+BoS set — so a pair that is still qualifying from an earlier alert rides
+ * the FULL current BoS set — so a pair that is still qualifying from an earlier alert rides
  * along whenever a new pair joins it.
  *
  * Research/notification only — no orders, no buy/sell signal, no profitability claim.
@@ -53,15 +53,15 @@ async function runBosAlerts(sb, opts = {}) {
   const finish = async (out) => { if (!dry) await recordRun(sb, source, out); return out; };
 
   try {
-  // 1) Recompute the compare view and find active-setup pairs that are aligned with a trend-direction
-  //    15M BoS (ranked by the signed gap since each setup began — same rows the page shows).
+  // 1) Recompute the compare view and find active-setup pairs with a trend-direction BoS (ranked by
+  //    the signed gap since each setup began — same rows the page shows).
   const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
   if (!cd.available) return finish({ ok: true, available: false, reason: cd.reason });
   const asOfUtc = iso(cd.cutoffMs);
   // Use the forming-gated set (same rows the 8-Index Compare list shows): each currency's forming brick
   // must match its closed brick, so a pair that has started pulling back does not alert.
   const candidates = alertable(cd.pairRowsGated || cd.pairRows);
-  if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no aligned+BoS pairs' });
+  if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no BoS pairs' });
 
   // 2) De-dup against what already fired today (EAT): one alert per pair+direction per EAT day.
   const eatDate = eatDateStr(cd.cutoffMs);
@@ -88,7 +88,7 @@ async function runBosAlerts(sb, opts = {}) {
 
   // 4) One batched email. A send is TRIGGERED by at least one fresh pair (a pair+direction not yet
   //    alerted today) — so we don't re-email every tick for an unchanged list. But the email BODY
-  //    carries the FULL current aligned+BoS set (`candidates`), not just the fresh ones, so a pair
+  //    carries the FULL current BoS set (`candidates`), not just the fresh ones, so a pair
   //    that is still qualifying (e.g. NZD/USD alerted earlier) rides along when a new pair joins.
   //    force:true — intended alert path, exempt from the global ALERT_EMAILS_DISABLED guard.
   const template = bosAlertEmail({ asOfUtc, pairs: candidates });

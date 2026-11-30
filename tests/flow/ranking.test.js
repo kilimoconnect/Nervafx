@@ -169,23 +169,20 @@ test('dirSeries carries the confirmed direction forward from each event', () => 
   assert.deepStrictEqual(dirSeries(obs, events), [null, 'up', 'up', 'down']);
 });
 
-test('alertable keeps only aligned + in-direction-BoS rows, preserving order', () => {
+test('alertable keeps in-direction-BoS setups regardless of candle alignment, gap-desc order', () => {
   const s = {
     EUR: series(['up', 'up'], [0, 0.5]),
-    USD: series(['down', 'down'], [0, -0.5]),   // EUR_USD lean up, big gap
-    AUD: series(['up', 'up'], [0, 0.1]),        // AUD_USD lean up, small gap
+    USD: series(['down', 'down'], [0, -0.5]),   // EUR_USD lean up, gap 1.0
+    AUD: series(['up', 'up'], [0, 0.1]),        // AUD_USD lean up, gap 0.6
   };
-  const structures = { EUR_USD: 'up', AUD_USD: 'down' };  // EUR_USD aligned; AUD_USD diverging
+  const structures = { EUR_USD: 'up', AUD_USD: 'down' };  // EUR_USD aligned; AUD_USD diverging — no longer gates
   const bos = { EUR_USD: 'up', AUD_USD: 'up' };           // both have an up BoS
   const rows = rankedSetups(s, structures, bos);
-  // sanity: isAligned/hasBos
-  assert.ok(isAligned(rowFor(rows, 'EUR_USD')) && hasBos(rowFor(rows, 'EUR_USD')));
-  assert.ok(!isAligned(rowFor(rows, 'AUD_USD')));
   const al = alertable(rows);
   const pairs = al.map((a) => a.pair);
-  assert.ok(pairs.includes('EUR_USD'), 'EUR_USD alerts (aligned + up BoS)');
-  assert.ok(!pairs.includes('AUD_USD'), 'AUD_USD excluded (structure diverges)');
-  assert.strictEqual(al[0].pair, 'EUR_USD');
+  assert.ok(pairs.includes('EUR_USD'), 'EUR_USD alerts (up BoS, gap > 0.2)');
+  assert.ok(pairs.includes('AUD_USD'), 'AUD_USD alerts too — candle alignment is no longer required');
+  assert.strictEqual(al[0].pair, 'EUR_USD', 'ordered by gap desc');
   assert.ok('gap' in al[0] && al[0].direction === 'up');
 });
 

@@ -57,12 +57,12 @@ module.exports = async function handler(req, res) {
       return res.json({ ok: true, recipients: data || [] });
     }
 
-    // Send a test BoS email to the active recipients — uses the current aligned+BoS pairs if any,
-    // otherwise a clearly-marked sample so the format is visible. Does NOT write bos_alert_log, so a
-    // real alert for the same pair still fires normally today.
+    // Send a test BoS email to the active recipients — uses the current BoS pairs if any, otherwise a
+    // clearly-marked sample so the format is visible. Does NOT write bos_alert_log, so a real alert for
+    // the same pair still fires normally today. Uses the SAME alertable set as the live alert path.
     if (req.method === 'POST' && body.action === 'test') {
       const { computeCompareData } = require('./inverted-flow');
-      const { alertablePairs } = require('../research/flow/ranking');
+      const { alertable } = require('../research/flow/ranking');
       const { sendBulk, bosAlertEmail } = require('../src/emailService');
 
       const { data: recRows } = await sb.from('bos_alert_recipients').select('email').eq('active', true);
@@ -71,7 +71,7 @@ module.exports = async function handler(req, res) {
 
       const asOfMs = Date.now();
       const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
-      const live = cd.available ? alertablePairs(cd.panels, cd.structures, cd.bos) : [];
+      const live = cd.available ? alertable(cd.pairRowsGated || cd.pairRows) : [];
       const pairs = live.length ? live : [{ pair: 'EUR_USD', direction: 'up', strong: 'EUR', weak: 'USD', spread: 0 }];
       const asOfUtc = new Date(cd.available ? cd.cutoffMs : asOfMs).toISOString();
 

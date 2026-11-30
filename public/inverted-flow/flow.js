@@ -508,24 +508,18 @@
   function buildPairStrength(rows){
     rows = rows || [];
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
-    // Every pair with an active opposing setup (already forming-gated) is ranked — no minimum gap.
-    var alignedOnly=S.alignedOnly!==false;
-    var shown=alignedOnly ? rows.filter(function(r){return (r.struct==='up'||r.struct==='down') && ((r.struct==='up')===r.leanUp);}) : rows;
-    var nNon=rows.length-shown.length;
+    // Every pair with an active opposing setup (already forming-gated) is ranked by gap — no minimum
+    // gap and NO candle-structure alignment gate.
+    var shown=rows;
     var maxG=1; rows.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(alignedOnly&&nNon) notes.push('<b class="hid">'+nNon+' more hidden</b> — <b>Aligned only</b> is on; diverging and mixed pairs are filtered out. Untick to show all.');
-    var h='<h3>Pairs ranked by gap since setup<label class="flt"><input type="checkbox" id="alignedOnly"'+(alignedOnly?' checked':'')+'> Aligned only</label></h3>'
+    var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
-      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th>Lean</th><th>Candle&nbsp;align</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No '+(alignedOnly?'aligned ':'')+'pairs with an active setup right now.</td></tr>'; }
+      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
+    if(!shown.length){ h+='<tr><td colspan="7" class="noalign">No pairs with an active setup right now.</td></tr>'; }
     shown.forEach(function(r,i){
-      var al;
-      if(!r.struct){ al='<td class="al none">—</td>'; }
-      else if(r.struct==='mixed'){ al='<td class="al mix">≈ mixed</td>'; }
-      else { var cu=r.struct==='up', ok=(cu===r.leanUp); al='<td class="al '+(ok?'ok':'no')+'">'+(cu?'▲':'▼')+' '+(ok?'✓ aligned':'✗ diverging')+'</td>'; }
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
       var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
       if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('15M'); } else if(('m15' in b)||('h1' in b)){ if(b.m15===leanDir)srcs.push('15M'); if(b.h1===leanDir)srcs.push('H1'); } else if(b[leanDir])srcs.push('BoS'); }
@@ -535,14 +529,11 @@
         +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
         +'<td class="num" style="color:'+gcol+';font-weight:700">'+gstr+'</td>'
         +'<td class="lean '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'▲ up':'▼ down')+'</td>'
-        +al
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(Math.abs(r.gap)/maxG*100))+'%;background:'+gcol+'"></span></td></tr>';
     });
     h+='</tbody></table>';
     wrap.innerHTML=h;
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
-    var cb=wrap.querySelector('#alignedOnly');
-    if(cb)cb.addEventListener('change',function(){ S.alignedOnly=cb.checked; var fresh=buildPairStrength(rows); if(fresh)wrap.parentNode.replaceChild(fresh,wrap); });
     return wrap;
   }
   function miniSvg(flow,vMin,vMax){
