@@ -234,12 +234,13 @@ function hasBos(r) {
   return bosSources(r).length > 0;
 }
 
-// The alert trigger set: active-setup pairs with a gap above GAP_MIN_PP that have a trend-direction
-// BoS. Candle-structure alignment is NOT required. ONE row per pair even when both timeframes fire;
-// `sources` names them. Returns [{ pair, direction, strong, weak, gap, sources }] in gap-desc order.
+// The alert trigger set: active-setup pairs with a POSITIVE gap (the lean is ahead since the setup
+// formed) that have a trend-direction BoS. No minimum-gap floor and no candle-structure alignment —
+// negative-gap setups are excluded. ONE row per pair even when both timeframes fire; `sources` names
+// them. Returns [{ pair, direction, strong, weak, gap, sources }] in gap-desc order.
 function alertable(rows) {
   return (rows || [])
-    .filter((r) => r.gap > GAP_MIN_PP && hasBos(r))
+    .filter((r) => r.gap > 0 && hasBos(r))
     .map((r) => ({ pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap, sources: bosSources(r) }));
 }
 

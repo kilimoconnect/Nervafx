@@ -464,13 +464,12 @@
     var d=S.data; destroyPLW(); host.innerHTML='';
     if(!d||!d.ok||!d.line){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
     var line=d.line, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
-    var gapMin=(meta.gapMin!=null)?Number(meta.gapMin).toFixed(3):'0.200';
     var boost=meta.bosBoost||2; var wDays=meta.windowDays||3;
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ranked pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
       +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with gap &gt; +'+gapMin+'&nbsp;pp, BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with a <b>positive gap</b>, BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
     if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
@@ -480,15 +479,15 @@
       var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
       host.appendChild(wrap);
       var cap=document.createElement('div'); cap.className='flowcap';
-      cap.textContent='Participation over time = the SUM of the gap-since-setup across the qualifying opposing-currency setups (gap > +'+gapMin+' pp), BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
+      cap.textContent='Participation over time = the SUM of the gap-since-setup across the opposing-currency setups with a positive gap, BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
       host.appendChild(cap);
       partChart(line);
     }
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];
     var tbl=document.createElement('div'); tbl.className='pairrank';
-    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' with gap &gt; +'+gapMin+'&nbsp;pp</span></h3>';
-    if(!cons.length){ h+='<div class="sub">No pair currently has a setup above +'+gapMin+'&nbsp;pp — participation is 0.</div>'; }
+    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' with a positive gap</span></h3>';
+    if(!cons.length){ h+='<div class="sub">No pair currently has a setup with a positive gap — participation is 0.</div>'; }
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
       h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(pp)</th><th style="width:40%">Share</th></tr></thead><tbody>';
@@ -509,16 +508,19 @@
     rows = rows || [];
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
     // Every pair with an active opposing setup (already forming-gated) is ranked by gap — no minimum
-    // gap and NO candle-structure alignment gate.
-    var shown=rows;
-    var maxG=1; rows.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
+    // gap and NO candle-structure alignment gate. Only NEGATIVE-gap setups (the lean losing ground
+    // since it formed) are hidden.
+    var shown=rows.filter(function(r){ return r.gap>=0; });
+    var nNeg=rows.length-shown.length;
+    var maxG=1; shown.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
+    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with a negative gap hidden</b> — the lean has lost ground since the setup formed.');
     var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
       +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="7" class="noalign">No pairs with an active setup right now.</td></tr>'; }
+    if(!shown.length){ h+='<tr><td colspan="7" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
     shown.forEach(function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
       var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
@@ -583,7 +585,7 @@
     if(S.view==='participation'){
       leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of qualifying pairs (pp)</span>'
         +'<span class="k">0 when no pair qualifies · higher = more/deeper setups</span>'
-        +'<span class="k">qualifying = active setup with gap &gt; +'+((d&&d.meta&&d.meta.gapMin!=null)?Number(d.meta.gapMin).toFixed(3):'0.200')+'&nbsp;pp</span>'
+        +'<span class="k">qualifying = active setup with a positive gap</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>';
       var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';
       return;
