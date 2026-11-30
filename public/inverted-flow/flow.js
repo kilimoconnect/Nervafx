@@ -470,7 +470,7 @@
     head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ranked pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
       +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over pairs with gap &gt; +'+gapMin+'&nbsp;pp (the 8-Index Compare list), BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with gap &gt; +'+gapMin+'&nbsp;pp, BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
     if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
@@ -480,7 +480,7 @@
       var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
       host.appendChild(wrap);
       var cap=document.createElement('div'); cap.className='flowcap';
-      cap.textContent='Participation over time = the SUM of the gap-since-setup across the qualifying pairs (the 8-Index Compare list), BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
+      cap.textContent='Participation over time = the SUM of the gap-since-setup across the qualifying opposing-currency setups (gap > +'+gapMin+' pp), BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
       host.appendChild(cap);
       partChart(line);
     }
@@ -507,23 +507,20 @@
   // buy, red = sell), ranked by the SIGNED GAP since each setup began. Rows already arrive gap-sorted.
   function buildPairStrength(rows){
     rows = rows || [];
-    var GAP_MIN=0.2;   // only list pairs whose setup gap is above +0.200 pp (mirrors the alert gate)
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
-    var qualifying=rows.filter(function(r){return r.gap>GAP_MIN;});
-    var nBelow=rows.length-qualifying.length;
+    // Every pair with an active opposing setup (already forming-gated) is ranked — no minimum gap.
     var alignedOnly=S.alignedOnly!==false;
-    var shown=alignedOnly ? qualifying.filter(function(r){return (r.struct==='up'||r.struct==='down') && ((r.struct==='up')===r.leanUp);}) : qualifying;
-    var nNon=qualifying.length-shown.length;
-    var maxG=1; qualifying.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
+    var shown=alignedOnly ? rows.filter(function(r){return (r.struct==='up'||r.struct==='down') && ((r.struct==='up')===r.leanUp);}) : rows;
+    var nNon=rows.length-shown.length;
+    var maxG=1; rows.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(nBelow>0) notes.push('<b class="hid">'+nBelow+' setup'+(nBelow===1?'':'s')+' below +0.200&nbsp;pp</b> — the gap since the setup began has not yet cleared the +0.200&nbsp;pp threshold.');
     if(alignedOnly&&nNon) notes.push('<b class="hid">'+nNon+' more hidden</b> — <b>Aligned only</b> is on; diverging and mixed pairs are filtered out. Untick to show all.');
     var h='<h3>Pairs ranked by gap since setup<label class="flt"><input type="checkbox" id="alignedOnly"'+(alignedOnly?' checked':'')+'> Aligned only</label></h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
       +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th>Lean</th><th>Candle&nbsp;align</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No '+(alignedOnly?'aligned ':'')+'pairs with a setup above +0.200&nbsp;pp right now.</td></tr>'; }
+    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No '+(alignedOnly?'aligned ':'')+'pairs with an active setup right now.</td></tr>'; }
     shown.forEach(function(r,i){
       var al;
       if(!r.struct){ al='<td class="al none">—</td>'; }
