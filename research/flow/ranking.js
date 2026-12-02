@@ -4,7 +4,7 @@
  * Shared pair-ranking + alert-trigger logic for the Inverted Flow compare view.
  *
  * Single source of truth for which pairs have an active "opposing-currency" setup and its signed gap,
- * and for the ⚡ alert set (aligned + 15M BoS in the lean direction). Both the frontend renderer and
+ * and for the ⚡ alert set (an H1 or H4 BoS in the lean direction). Both the frontend renderer and
  * the email-alert cron consume the rows produced here, so the logic lives in one place.
  *
  * DIRECTION comes from each currency's CURRENT confirmed Renko brick (continuous — no daily reset):
@@ -50,8 +50,8 @@ function dirSeries(observations, events) {
 //   series: { CCY: { ms:[...], pp:[...], dir:[...] } }  — all index-aligned to the SAME synchronized
 //           timeline (same ms sequence), pp in percentage points, dir the confirmed brick direction.
 //   structures: { PAIR: 'up'|'down'|'mixed' }  M5 EMA20/EMA50 candle structure.
-//   bos: { PAIR: {m15:'up'|'down'|null, h1:'up'|'down'|null} }  break of structure per timeframe — 15M
-//        (≥2-of-3-prior-8) and/or H1 (prior-2), kept separate so a badge/alert can name which fired.
+//   bos: { PAIR: {h1:'up'|'down'|null, h4:'up'|'down'|null} }  break of structure per timeframe — H1
+//        (prior-2) and/or H4 (prior-2, aggregated from H1), kept separate so a badge/alert names which.
 //        (Legacy shapes {up,down} and a scalar direction are still accepted.)
 //   formingDirs: { CCY: 'up'|'down'|null }  each currency's CURRENT forming-brick direction (which way
 //        the in-progress brick is heading from the last confirmed close). When supplied, a pair only
@@ -111,7 +111,7 @@ function rankedSetups(series, structures, bos, formingDirs) {
 // per-bar BoS map is supplied — a BoS in the lean direction, which multiplies that pair's gap by
 // `bosBoost` (default 2). So a confirmed break of structure lifts participation.
 //   series: { CCY: { ms:[...], pp:[...], dir:[...], formDir:[...] } }  index-aligned (same ms grid).
-//   opts.bosByBar: { PAIR: [ {m15,h1}|null, ... ] }  per-timeline-bar BoS direction (optional).
+//   opts.bosByBar: { PAIR: [ {h1,h4}|null, ... ] }  per-timeline-bar BoS direction (optional).
 //   opts.bosBoost: multiplier applied to a pair's gap on a lean-direction BoS bar (default 2).
 //   opts.requireForming: when true, a pair only counts at a bar where BOTH currencies' FORMING brick
 //        matches their closed brick (green forming up, red forming down) — the same gate the 8-Index
@@ -152,7 +152,7 @@ function participationSeries(series, gapMin, opts) {
       if (gap > gapMin) {
         let w = 1;
         const bb = pairBos ? pairBos[i] : null;
-        if (bb && (bb.m15 === curLean || bb.h1 === curLean)) { w = bosBoost; bos[i] += 1; }
+        if (bb && (bb.h1 === curLean || bb.h4 === curLean)) { w = bosBoost; bos[i] += 1; }
         sum[i] += gap * w; count[i] += 1;
       }
     }
@@ -215,21 +215,21 @@ function isAligned(r) {
   return (r.struct === 'up' || r.struct === 'down') && ((r.struct === 'up') === r.leanUp);
 }
 
-// The timeframes whose BoS fired in the lean direction, e.g. ['15M'], ['H1'], or ['15M','H1'].
-// `r.bos` is normally {m15,h1}; legacy {up,down} and a scalar direction are mapped too.
+// The timeframes whose BoS fired in the lean direction, e.g. ['H1'], ['H4'], or ['H1','H4'].
+// `r.bos` is normally {h1,h4}; legacy {up,down} and a scalar direction are mapped too.
 function bosSources(r) {
   const want = r.leanUp ? 'up' : 'down';
   const b = r.bos, out = [];
   if (!b) return out;
-  if (typeof b === 'string') { if (b === want) out.push('15M'); return out; }
-  if ('m15' in b || 'h1' in b) { if (b.m15 === want) out.push('15M'); if (b.h1 === want) out.push('H1'); return out; }
+  if (typeof b === 'string') { if (b === want) out.push('BoS'); return out; }
+  if ('h1' in b || 'h4' in b) { if (b.h1 === want) out.push('H1'); if (b.h4 === want) out.push('H4'); return out; }
   if (b[want]) out.push('BoS');   // legacy {up,down} — timeframe unknown
   return out;
 }
 
-// A break of structure fired in the lean direction — from the 15M (≥2 of the last 3 M15 breaks of
-// prior-8) and/or the H1 (latest close breaks its prior-2 range). True if EITHER timeframe matches;
-// both counts as one qualifying BoS, not two.
+// A break of structure fired in the lean direction — from the H1 (latest close breaks its prior-2
+// range) and/or the H4 (the same rule on H4 bars aggregated from H1). True if EITHER timeframe
+// matches; both counts as one qualifying BoS, not two.
 function hasBos(r) {
   return bosSources(r).length > 0;
 }

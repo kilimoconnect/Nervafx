@@ -55,42 +55,9 @@ function structureDir(candles) {
   return 'mixed';
 }
 
-// 15M break of structure, momentum-confirmed: among the 3 most recent CLOSED M15 candles, at least
-// TWO close beyond the range of the 8 candles immediately before each of them, in the SAME direction.
-// Per candle: up = close > max(high of its prior 8); down = close < min(low of its prior 8). This
-// fires on two consecutive breaks (candles n-1 & n-2) OR a "1 and 3" break (candles n-1 & n-3, with
-// the middle candle inside its range). Returns 'up' | 'down' | null. Caller gates on trend direction.
-const BOS_PRIOR = 8;        // candles each break looks back over
-const BOS_CANDIDATES = 3;   // scan the 3 most recent M15 candles
-const BOS_MIN_HITS = 2;     // need ≥ 2 of them breaking, same direction
-function bosDirAt(sorted, i) {
-  if (i < BOS_PRIOR) return null;
-  const close = +sorted[i].close;
-  if (!isFinite(close)) return null;
-  const prior = sorted.slice(i - BOS_PRIOR, i);
-  const hi = Math.max(...prior.map((c) => +c.high)), lo = Math.min(...prior.map((c) => +c.low));
-  if (!isFinite(hi) || !isFinite(lo)) return null;
-  if (close > hi) return 'up';
-  if (close < lo) return 'down';
-  return null;
-}
-function bosDirCandles(candles) {
-  if (!candles || candles.length < BOS_PRIOR + BOS_CANDIDATES) return null;
-  const sorted = candles.slice().sort((a, b) => ((a.openMs != null ? a.openMs : Date.parse(a.time)) - (b.openMs != null ? b.openMs : Date.parse(b.time))));
-  const n = sorted.length;
-  let up = 0, down = 0;
-  for (let k = 1; k <= BOS_CANDIDATES; k++) {
-    const d = bosDirAt(sorted, n - k);
-    if (d === 'up') up++; else if (d === 'down') down++;
-  }
-  if (up >= BOS_MIN_HITS) return 'up';
-  if (down >= BOS_MIN_HITS) return 'down';
-  return null;
-}
-
 // H1 break of structure over the PRIOR 2 H1 candles: the latest completed H1 close breaks above the
-// max high / below the min low of the two preceding H1 candles. Returns 'up' | 'down' | null. This is
-// an ALTERNATIVE BoS source to the 15M rule above — a pair qualifies on either.
+// max high / below the min low of the two preceding H1 candles. Returns 'up' | 'down' | null. The same
+// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source — a pair qualifies on either.
 const BOS_H1_PRIOR = 2;
 function bosDirH1Prior2(candles) {
   if (!candles || candles.length < BOS_H1_PRIOR + 1) return null;
@@ -106,42 +73,55 @@ function bosDirH1Prior2(candles) {
   return null;
 }
 
+// Aggregate H1 candles into H4 bars (the store only keeps M5/M15/H1). Bars are bucketed to fixed
+// 4-hour boundaries by open time (00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC): a bucket's open is
+// its first H1 open, close its last H1 close, high/low the extremes. Returns bars ascending, each
+// { openMs, time, open, high, low, close, count }. A bar completes at openMs + H4_MS (see doneBy).
+const H4_MS = 4 * 3600000;
+function aggregateH4(candles) {
+  if (!candles || !candles.length) return [];
+  const sorted = candles.slice().sort((a, b) => ((a.openMs != null ? a.openMs : Date.parse(a.time)) - (b.openMs != null ? b.openMs : Date.parse(b.time))));
+  const buckets = new Map();
+  for (const c of sorted) {
+    const om = (c.openMs != null ? c.openMs : Date.parse(c.time));
+    if (!isFinite(om)) continue;
+    const bs = Math.floor(om / H4_MS) * H4_MS;
+    let b = buckets.get(bs);
+    if (!b) { b = { openMs: bs, time: iso(bs), open: +c.open, high: +c.high, low: +c.low, close: +c.close, count: 0 }; buckets.set(bs, b); }
+    else { b.high = Math.max(b.high, +c.high); b.low = Math.min(b.low, +c.low); b.close = +c.close; }
+    b.count += 1;
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.openMs - b.openMs);
+}
+
 // Per-timeline-bar BoS direction for one pair, aligned to the synchronized index timeline (ms =
-// M15 completion times). For each bar it reports { m15, h1 } — the 15M BoS (≥2 of the 3 M15 candles
-// completing at/just before that bar breaking their prior-8) and the H1 BoS (the latest H1 completed
-// by that bar breaking its prior-2). Used to BoS-boost the participation series across history.
-function bosBarsForPair(m15, h1, timelineMs) {
+// M15 completion times). For each bar it reports { h1, h4 } — the H1 BoS (the latest H1 completed by
+// that bar breaking its prior-2 range) and the H4 BoS (the same prior-2 rule on H4 bars aggregated
+// from H1). Used to BoS-boost the participation series across history.
+function bosBarsForPair(h1, h4, timelineMs) {
   const N = timelineMs.length, out = new Array(N).fill(null);
   const H1_MS = 3600000;
-  // M15: per-candle break dir, then ≥2-of-last-3 at the candle completing on each timeline bar.
-  const s15 = (m15 || []).slice().sort((a, b) => a.openMs - b.openMs);
-  const brk15 = s15.map((c, i, a) => {
-    if (i < BOS_PRIOR) return null;
-    const pr = a.slice(i - BOS_PRIOR, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
+  // per-candle prior-2 break dir for a sorted candle array.
+  const prior2Breaks = (a) => a.map((c, i, arr) => {
+    if (i < 2) return null;
+    const pr = arr.slice(i - 2, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
     if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
     return cl > hi ? 'up' : cl < lo ? 'down' : null;
   });
-  const idx15 = new Map(); s15.forEach((c, i) => idx15.set(c.openMs + M15_MS, i));
-  const m15DirAt = (ci) => {
-    if (ci == null || ci < BOS_PRIOR + (BOS_CANDIDATES - 1)) return null;
-    let up = 0, dn = 0; for (let k = 0; k < BOS_CANDIDATES; k++) { const d = brk15[ci - k]; if (d === 'up') up++; else if (d === 'down') dn++; }
-    return up >= BOS_MIN_HITS ? 'up' : dn >= BOS_MIN_HITS ? 'down' : null;
-  };
   // H1: per-candle prior-2 break dir, walked forward by completion time.
   const s1 = (h1 || []).slice().sort((a, b) => a.openMs - b.openMs);
-  const brkH1 = s1.map((c, i, a) => {
-    if (i < 2) return null;
-    const pr = a.slice(i - 2, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
-    if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
-    return cl > hi ? 'up' : cl < lo ? 'down' : null;
-  });
-  let hp = -1;
+  const brkH1 = prior2Breaks(s1);
+  // H4: per-bar prior-2 break dir, walked forward by completion time.
+  const s4 = (h4 || []).slice().sort((a, b) => a.openMs - b.openMs);
+  const brkH4 = prior2Breaks(s4);
+  let hp = -1, fp = -1;
   for (let i = 0; i < N; i++) {
     const t = timelineMs[i];
-    const m15d = m15DirAt(idx15.has(t) ? idx15.get(t) : null);
     while (hp + 1 < s1.length && (s1[hp + 1].openMs + H1_MS) <= t) hp++;
     const h1d = (hp >= 0 && (s1[hp].openMs + H1_MS) <= t) ? brkH1[hp] : null;
-    if (m15d || h1d) out[i] = { m15: m15d || null, h1: h1d || null };
+    while (fp + 1 < s4.length && (s4[fp + 1].openMs + H4_MS) <= t) fp++;
+    const h4d = (fp >= 0 && (s4[fp].openMs + H4_MS) <= t) ? brkH4[fp] : null;
+    if (h1d || h4d) out[i] = { h1: h1d || null, h4: h4d || null };
   }
   return out;
 }
@@ -273,7 +253,7 @@ function runIndexFlow(built, ccy, baselineMs, cutoffMs, step) {
 // by real crossings, so the window edge does not affect the bricks at the cutoff in practice.
 const COMPARE_LOOKBACK_DAYS = 45;
 
-// Compute the full 8-index comparison payload (panels + per-pair candle structure + 15M BoS + the
+// Compute the full 8-index comparison payload (panels + per-pair candle structure + H1/H4 BoS + the
 // signed gap-since-setup pair ranking) at a cutoff. Shared by the GET handler and the BoS email-alert
 // cron so both see exactly the same set. Returns { available:false, reason } or { available:true,
 // built, baselineMs, cutoffMs, step, structures, bos, panels, ranking, pairRows }.
@@ -290,24 +270,26 @@ async function computeCompareData(sb, q, asOfMs) {
   const H1_MS = 3600000, M5_MS = 300000;
   // current candlestick structure per pair from recent M5 closes up to the cutoff (EMA20 vs EMA50)
   const m5by = await loadM5Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 2 * DAY_MS), toIso: iso(cutoffMs) }, 8);
-  // H1 candles for the alternative H1/prior-2 BoS. Loaded across the full lookback (not just the last
-  // few days) so the participation BoS-boost is consistent for every bar in the display window, not only
-  // recent ones. The current-value BoS still reads the latest completed candles, unchanged by the extra
-  // history.
+  // H1 candles for the H1/prior-2 BoS AND for deriving H4 bars (the store has no H4). Loaded across the
+  // full lookback (not just the last few days) so the participation BoS-boost is consistent for every
+  // bar in the display window, not only recent ones. The current-value BoS still reads the latest
+  // completed candles, unchanged by the extra history.
   const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * H1_MS), toIso: iso(cutoffMs) }, 8);
+  const h4by = {}; PAIRS.forEach((p) => { h4by[p] = aggregateH4(h1by[p]); });
   const structures = {}, bos = {};
   // Use only candles that have COMPLETED at/before the cutoff: a candle's stored time is its OPEN, so
   // the latest usable one opens at cutoff − interval (e.g. at 17:00 the H1 is 16:00→17:00 and the M15
   // is 16:45→17:00). Without this, replay would pull in the candle that OPENS at the selected time
   // (ending in the future) — a look-ahead that reads the wrong, not-yet-closed candle.
   const doneBy = (arr, intMs) => (arr || []).filter((c) => (c.openMs + intMs) <= cutoffMs);
-  // BoS from the pair's own candles: 15M (≥2-of-3 breaking prior-8) and/or H1 (latest close breaking
-  // prior-2). Either source counts; kept SEPARATE per timeframe so the badge/alert can name which fired.
+  // BoS from the pair's own candles, both on the prior-2 range rule: H1 (latest closed H1 close breaks
+  // its prior-2 range) and H4 (the same rule on H4 bars aggregated from H1). Either source counts; kept
+  // SEPARATE per timeframe so the badge/alert can name which fired.
   PAIRS.forEach((p) => {
     const d = structureDir(doneBy(m5by[p], M5_MS)); if (d) structures[p] = d;
-    const m15Bos = bosDirCandles(doneBy(by[p], M15_MS));
     const h1Bos = bosDirH1Prior2(doneBy(h1by[p], H1_MS));
-    if (m15Bos || h1Bos) bos[p] = { m15: m15Bos || null, h1: h1Bos || null };
+    const h4Bos = bosDirH1Prior2(doneBy(h4by[p], H4_MS));
+    if (h1Bos || h4Bos) bos[p] = { h1: h1Bos || null, h4: h4Bos || null };
   });
   const step = Math.min(5, Math.max(0.001, parseFloat(q.step) || DEFAULT_INDEX_STEP_PP));
   // One continuous Renko per currency; keep each currency's aligned pp + confirmed-direction series
@@ -366,7 +348,7 @@ async function computeCompareData(sb, q, asOfMs) {
   //                    currency pulling back). This is the 8-Index Compare list and the alert set.
   const pairRows = rankedSetups(series, structures, bos);
   const pairRowsGated = rankedSetups(series, structures, bos, formingDirs);
-  return { available: true, built, byPair: by, h1ByPair: h1by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
+  return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -470,7 +452,7 @@ module.exports = async function handler(req, res) {
       const BOS_BOOST = 2;
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
       const bosByBar = {};
-      PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.byPair[p], cd.h1ByPair[p], timelineMs); });
+      PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs); });
       // requireForming: a pair counts at a bar only when both currencies' forming brick matches their
       // closed brick — the SAME qualification concept the 8-Index Compare list uses.
       const full = participationSeries(cd.series, 0, { bosByBar, bosBoost: BOS_BOOST, requireForming: true });
@@ -491,7 +473,7 @@ module.exports = async function handler(req, res) {
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
           const b = r.bos || {};
-          const sources = []; if (b.m15 === leanDir) sources.push('15M'); if (b.h1 === leanDir) sources.push('H1');
+          const sources = []; if (b.h1 === leanDir) sources.push('H1'); if (b.h4 === leanDir) sources.push('H4');
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
         });
       return res.json({
