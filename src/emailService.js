@@ -1500,7 +1500,10 @@ function bosAlertEmail(data) {
   const n = pairs.length;
   const label = pairs.map((p) => `${String(p.pair).replace('_', '/')} ${p.direction === 'up' ? '▲' : '▼'}`);
   const subjList = label.slice(0, 3).join(', ') + (n > 3 ? ` +${n - 3}` : '');
-  const subject = `⚡ ${n} Inverted Flow BoS alert${n > 1 ? 's' : ''} — ${subjList}`;
+  // Unique time stamp per send so Gmail never folds two alerts into one thread.
+  const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
+  const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
+  const subject = `⚡ ${n} Inverted Flow BoS alert${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
 
   return {
     subject,
