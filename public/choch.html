@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NervaFX — CHoCH (market structure)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="/nervafx-icon.png">
+<link rel="stylesheet" href="/shared/styles.css">
+<script src="/auth-guard.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root{ --flow-bg:#0d1526; --flow-grid:#1b2740; --flow-axis:#5f6f8c;
+    --c-up:#19c984; --c-up-bd:#19c984; --c-dn:#f6465d; --c-dn-bd:#f6465d;
+    --c-level:#f59e0b; --c-broken:#8a6d3b; }
+  body{font-family:Inter,system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1320px;margin:0 auto;padding:16px}
+  header.app{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px}
+  header.app .logo{font-weight:800;font-size:18px;color:var(--text);letter-spacing:-.01em}
+  .navlink{font-size:12px;font-weight:700;color:var(--text-muted);text-decoration:none;border:1px solid var(--border);border-radius:8px;padding:5px 10px}
+  .navlink:hover{color:var(--text);border-color:var(--accent)}
+  .spacer{flex:1}.mut{color:var(--text-muted)}
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0 8px}
+  .seg{display:inline-flex;gap:3px;background:var(--bg-card);border:1px solid var(--border);border-radius:9px;padding:3px}
+  .seg button{font-size:12px;font-weight:700;color:var(--text-muted);border:0;background:transparent;border-radius:7px;padding:6px 12px;cursor:pointer}
+  .seg button.on{color:var(--text);background:rgba(59,130,246,.22)}
+  .ctl{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
+  .ctl select,.ctl input{font-size:12px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px}
+  .ctl input[type=search]{width:120px}
+  .chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text);cursor:pointer;user-select:none}
+  .charthdr{display:flex;flex-direction:column;gap:3px;margin:10px 0 2px}
+  .chrow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .chTitle{font-weight:800;font-size:24px;letter-spacing:-.02em;color:var(--text);line-height:1.1}
+  .chSub{font-size:13px;color:var(--text-muted)}
+  .chSub b{color:var(--text);font-weight:700}
+  .trendpill{font-size:11px;font-weight:800;letter-spacing:.03em;padding:2px 9px;border-radius:999px;border:1px solid;text-transform:uppercase}
+  .trendpill.up{color:var(--c-up);border-color:rgba(25,201,132,.5);background:rgba(25,201,132,.1)}
+  .trendpill.dn{color:var(--c-dn);border-color:rgba(246,70,93,.5);background:rgba(246,70,93,.1)}
+  .trendpill.none{color:var(--text-muted);border-color:var(--border)}
+  .chartwrap{position:relative;width:100%;height:66vh;min-height:460px;max-height:860px;background:var(--flow-bg);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  #chartbox{width:100%;height:100%}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--text-muted);margin:10px 2px 2px}
+  .legend .k{display:inline-flex;align-items:center;gap:6px}
+  .legend .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .legend .ln{width:18px;height:0;border-top:2px solid var(--c-level);display:inline-block}
+  .legend .ln.dash{border-top-style:dashed;border-color:var(--c-broken)}
+  /* MTF table */
+  .mtf{margin:22px 0 2px;padding-top:16px;border-top:1px solid var(--border)}
+  .mtf h3{font-size:15px;font-weight:800;margin:0 0 4px;color:var(--text)}
+  .mtf .sub{font-size:11.5px;color:var(--text-muted);margin:0 0 10px}
+  .mtbl{width:100%;border-collapse:collapse;font-size:12px}
+  .mtbl th,.mtbl td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
+  .mtbl th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);font-weight:700}
+  .mtbl tbody tr{cursor:pointer}.mtbl tbody tr:hover{background:rgba(59,130,246,.08)}
+  .mtbl tr.sel{background:rgba(59,130,246,.16)}
+  .mtbl .pair{font-weight:800;color:var(--text)}
+  .cell{display:flex;flex-direction:column;gap:1px;line-height:1.25}
+  .cell .t{font-weight:800;letter-spacing:.02em}
+  .cell .t.up{color:var(--c-up)}.cell .t.dn{color:var(--c-dn)}.cell .t.none{color:var(--text-muted)}
+  .cell .c{font-size:10.5px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+  .cell .c .choch{font-weight:700}.cell .c .choch.up{color:var(--c-up)}.cell .c .choch.dn{color:var(--c-dn)}
+  .aligned td{background:rgba(25,201,132,.06)}
+  .aligned.dn td{background:rgba(246,70,93,.06)}
+  .alignbadge{margin-left:8px;font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:5px;border:1px solid}
+  .alignbadge.up{color:var(--c-up);border-color:rgba(25,201,132,.5)}
+  .alignbadge.dn{color:var(--c-dn);border-color:rgba(246,70,93,.5)}
+  .counts{font-size:11px;color:var(--text-muted);margin:8px 2px 0}
+  .foot{font-size:11.5px;color:var(--text-muted);line-height:1.7;margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
+  .foot b{color:var(--text)}
+  .banner{font-size:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:6px 0;color:var(--text-muted);background:var(--bg-card)}
+  /* account menu (shared with Inverted Flow) */
+  .acct{position:relative}
+  #acctBtn{display:inline-flex;align-items:center;gap:6px}
+  .acctAvatar{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--accent,#3b82f6);color:#fff;font-size:10px;font-weight:800;text-transform:uppercase}
+  #acctEmail{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acctCaret{font-size:9px;opacity:.7}
+  .acctMenu{position:absolute;right:0;top:calc(100% + 6px);min-width:210px;background:var(--flow-bg,#0d1526);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:6px;z-index:50}
+  .acctMenu[hidden]{display:none}
+  .acctHead{padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:6px}
+  .acctHeadEmail{font-size:12px;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acctHeadPlan{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin-top:3px}
+  .acctMenu a,.acctMenu button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--text);background:none;border:0;cursor:pointer;text-decoration:none}
+  .acctMenu a:hover,.acctMenu button:hover{background:rgba(59,130,246,.12)}
+  .acctMenu button.danger{color:var(--c-dn,#f6465d)}
+  .acctMenu button.danger:hover{background:rgba(246,70,93,.12)}
+  @media(max-width:620px){.chTitle{font-size:20px}.chartwrap{height:56vh;min-height:340px}.mtbl th:nth-child(4),.mtbl td:nth-child(4){display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="app">
+    <img src="/nervafx-logo.png" alt="NervaFX" style="height:26px;display:block" onerror="this.style.display='none'">
+    <span class="logo">CHoCH</span>
+    <a class="navlink" href="/inverted-flow" style="margin-left:6px">Inverted Flow →</a>
+    <span class="spacer"></span>
+    <span class="mut" style="font-size:11px">Replay (EAT):</span>
+    <input type="datetime-local" id="histDt" class="btn" step="900">
+    <button class="btn sm" id="histGo">Go</button>
+    <button class="btn sm" id="histLive">● Live</button>
+    <div class="acct" id="acct" style="margin-left:8px">
+      <button class="btn sm" id="acctBtn" aria-haspopup="true" aria-expanded="false">
+        <span class="acctAvatar" id="acctAvatar">?</span><span id="acctEmail">Account</span><span class="acctCaret">▾</span>
+      </button>
+      <div class="acctMenu" id="acctMenu" hidden role="menu">
+        <div class="acctHead"><div class="acctHeadEmail" id="acctMenuEmail">—</div><div class="acctHeadPlan" id="acctMenuPlan"></div></div>
+        <a href="/admin" id="adminLink" role="menuitem" hidden>🛡 Admin</a>
+        <a href="/profile" role="menuitem">⚙ Account settings</a>
+        <button type="button" id="signoutBtn" role="menuitem" class="danger">⎋ Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <span class="ctl"><span>Pair</span>
+      <select id="instSel"></select>
+      <input type="search" id="instSearch" placeholder="search…" autocomplete="off">
+    </span>
+    <span class="seg" id="tfSeg" title="Structure timeframe">
+      <button data-tf="M15">15M</button>
+      <button data-tf="H1">H1</button>
+      <button data-tf="H4">H4</button>
+    </span>
+    <label class="chk"><input type="checkbox" id="swingChk"> Swing pivots</label>
+  </div>
+
+  <div id="banners" aria-live="polite"></div>
+
+  <div class="charthdr" id="charthdr"></div>
+  <div class="chartwrap"><div id="chartbox"></div></div>
+  <div class="legend" id="legend"></div>
+
+  <section class="mtf">
+    <h3>Multi-timeframe structure — all pairs</h3>
+    <div class="sub">Each pair's working trend and latest CHoCH on H4 / H1 / 15M. Rows where all three agree are shaded. Click a row to load that pair above.</div>
+    <div style="overflow-x:auto">
+      <table class="mtbl">
+        <thead><tr><th>Pair</th><th>H4</th><th>H1</th><th>15M</th></tr></thead>
+        <tbody id="mtfBody"><tr><td colspan="4" class="mut" style="padding:14px">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="counts" id="counts"></div>
+  </section>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<script src="/choch/choch.js"></script>
+<script>
+  /* account menu: identity, dropdown, sign out (shared with Inverted Flow) */
+  (function(){
+    function decodeToken(){ try{ var t=localStorage.getItem('nfx_token'); if(!t) return null; return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))); }catch(e){ return null; } }
+    var pay=decodeToken();
+    var email=(pay&&(pay.email||pay.user_metadata&&pay.user_metadata.email))||localStorage.getItem('nfx_email')||'Account';
+    var plan=(localStorage.getItem('nfx_plan')||'').trim();
+    var elEmail=document.getElementById('acctEmail'), elAvatar=document.getElementById('acctAvatar'),
+        elMenuEmail=document.getElementById('acctMenuEmail'), elMenuPlan=document.getElementById('acctMenuPlan');
+    if(elEmail) elEmail.textContent=email;
+    if(elAvatar) elAvatar.textContent=(email&&email!=='Account'?email[0]:'?');
+    if(elMenuEmail) elMenuEmail.textContent=email;
+    if(elMenuPlan) elMenuPlan.textContent=plan?(plan+' plan'):'';
+    var ADMIN_UID='140f3854-2c85-488c-8e0a-0f965d562654';
+    if(pay&&pay.sub===ADMIN_UID){ var al=document.getElementById('adminLink'); if(al) al.hidden=false; }
+    var acct=document.getElementById('acct'), btn=document.getElementById('acctBtn'), menu=document.getElementById('acctMenu');
+    function setOpen(open){ if(!menu||!btn) return; menu.hidden=!open; btn.setAttribute('aria-expanded', open?'true':'false'); }
+    if(btn) btn.addEventListener('click', function(e){ e.stopPropagation(); setOpen(menu.hidden); });
+    document.addEventListener('click', function(e){ if(acct&&!acct.contains(e.target)) setOpen(false); });
+    document.addEventListener('keydown', function(e){ if(e.key==='Escape') setOpen(false); });
+    var out=document.getElementById('signoutBtn');
+    if(out) out.addEventListener('click', function(){
+      ['nfx_token','nfx_refresh_token','nfx_user','nfx_plan','nfx_plan_uid','nfx_email','nfx_needs_setup'].forEach(function(k){ try{ localStorage.removeItem(k); }catch(_){} });
+      location.replace('/login');
+    });
+  })();
+</script>
+</body></html>
