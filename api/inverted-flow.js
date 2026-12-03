@@ -29,7 +29,7 @@ const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION } = require('../research/flow/config');
-const { dirSeries, rankedSetups, participationSeries } = require('../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS } = require('../research/flow/ranking');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
@@ -128,18 +128,44 @@ function bosBarsForPair(h1, h4, timelineMs) {
   return out;
 }
 
-// Same break-of-structure idea on a currency index line (one value per M15 basket snapshot, no OHLC):
-// the latest value breaks above/below the range of the previous 8 snapshot values.
-function bosDirIndex(observations) {
-  if (!observations || observations.length < 9) return null;
-  const n = observations.length, v = +observations[n - 1].value, prev8 = observations.slice(n - 9, n - 1);
-  if (prev8.length < 8 || !isFinite(v)) return null;
-  const vals = prev8.map((o) => +o.value).filter((x) => isFinite(x));
-  if (vals.length < 8) return null;
-  const hi = Math.max(...vals), lo = Math.min(...vals);
-  if (v > hi) return 'up';
-  if (v < lo) return 'down';
-  return null;
+// Break-of-structure on a currency index using the SAME H1 prior-2 rule the pairs and the email alert
+// use, so a currency's ⚡ BoS badge means exactly what a pair's does. The index has no native OHLC, so
+// H1 "candles" are built from the M15 basket snapshots bucketed to fixed UTC hour boundaries (OHLC from
+// the snapshot values in the hour); only hours fully completed by the cutoff count. The latest completed
+// H1 close then breaks (or not) its prior-2 H1 range via bosDirH1Prior2.
+const IDX_H1_MS = 3600000;
+function indexH1Bars(observations, cutoffMs) {
+  const buckets = new Map();
+  for (const o of (observations || [])) {
+    const v = +o.value; if (!isFinite(v)) continue;
+    const bs = Math.floor(o.ms / IDX_H1_MS) * IDX_H1_MS;
+    let b = buckets.get(bs);
+    if (!b) { b = { openMs: bs, time: iso(bs), open: v, high: v, low: v, close: v }; buckets.set(bs, b); }
+    else { b.high = Math.max(b.high, v); b.low = Math.min(b.low, v); b.close = v; }
+  }
+  return Array.from(buckets.values())
+    .filter((b) => (b.openMs + IDX_H1_MS) <= cutoffMs)
+    .sort((a, b) => a.openMs - b.openMs);
+}
+function bosDirIndexH1(observations, cutoffMs) {
+  return bosDirH1Prior2(indexH1Bars(observations, cutoffMs));
+}
+
+// Per-currency 1-hour trend extension, in LOG BPS (same unit and threshold as the pair gap momentum):
+// how far the currency's index LEVEL moved in its confirmed trend direction over the trailing hour.
+//   ext = 10000 · ln(level_now / level_1h_ago),  signed + when the trend extended (up-trend rising /
+//   down-trend falling). Derived from the pp series since level/baseline = 1 + pp/100 (baseline cancels).
+// Drives the "↑ extending" badge — the single-currency analogue of a pair setup "improving". Null when
+// the currency has no confirmed direction yet.
+function trendExtensionBps(observations, cutoffMs, finalDir) {
+  if (!finalDir || !observations || observations.length < 2) return null;
+  const n = observations.length, last = observations[n - 1], tgt = last.ms - IMPROVE_WINDOW_MS;
+  let from = 0;
+  for (let i = n - 1; i >= 0; i--) { if (observations[i].ms <= tgt) { from = i; break; } }
+  const ppFrom = +observations[from].value, ppNow = +last.value;
+  if (!isFinite(ppFrom) || !isFinite(ppNow)) return null;
+  const bps = 10000 * (Math.log(1 + ppNow / 100) - Math.log(1 + ppFrom / 100));
+  return finalDir === 'up' ? bps : -bps;   // + = extended in the trend direction
 }
 
 // Default close window per resolution (bounded for the serverless budget; ≈1k observations each).
@@ -245,7 +271,7 @@ function runIndexFlow(built, ccy, baselineMs, cutoffMs, step) {
   r.baselineValue = io.baselineValue;
   r.lastIndexValue = io.observations[io.observations.length - 1].raw;
   r.lastPp = io.observations[io.observations.length - 1].value;
-  r.bosDir = bosDirIndex(io.observations);
+  r.bosDir = bosDirIndexH1(io.observations, cutoffMs);
   return r;
 }
 
@@ -357,7 +383,11 @@ async function computeCompareData(sb, q, asOfMs) {
     r.baselineValue = io.baselineValue;
     r.lastIndexValue = io.observations[io.observations.length - 1].raw;
     r.lastPp = io.observations[io.observations.length - 1].value;
-    r.bosDir = bosDirIndex(io.observations);
+    r.bosDir = bosDirIndexH1(io.observations, cutoffMs);
+    // 1h trend extension (log bps) → "↑ extending" badge when the currency gained ≥ the pair improvement
+    // threshold in its confirmed direction over the last hour.
+    const extBps = trendExtensionBps(io.observations, cutoffMs, r.finalDir);
+    const improving = extBps != null && extBps >= IMPROVE_ALERT_MIN_BPS;
     const dir = dirSeries(io.observations, r.events);
     // FORMING direction follows the CONFIRMED Renko direction. A pullback that has not reached the
     // 2-step reversal does NOT flip it — the forming brick stays the trend colour until a real reversal
@@ -373,7 +403,9 @@ async function computeCompareData(sb, q, asOfMs) {
       currency: ccy, available: true, reason: null, step: steps[ccy],
       lastPp: r.lastPp, lastIndexValue: r.lastIndexValue,
       finalDir: r.finalDir, lastConfirmMs: r.events.length ? r.events[r.events.length - 1].ms : null,
-      bosDir: r.bosDir || null, flow: r,
+      bosDir: r.bosDir || null,
+      improving, strengthDelta: extBps != null ? Math.round(extBps * 10) / 10 : null,
+      flow: r,
     };
   });
   // currency cards ranked by index value at the cutoff (partial moves count).

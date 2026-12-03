@@ -401,7 +401,8 @@
       if(p.finalDir)top+='<span class="dir '+(p.finalDir==='up'?'up':'dn')+'">'+(p.finalDir==='up'?'▲ up':'▼ down')+(p.lastConfirmMs?' · '+durStr(d.asOfUtc? (Date.parse(d.asOfUtc)-p.lastConfirmMs):null):'')+'</span>';
       top+='<span class="pp '+(pp>=0?'up':'dn')+'">'+(pp==null?'—':(pp>=0?'+':'')+pp.toFixed(3)+'pp')+'</span>';
       if(p.step!=null)top+='<span class="stp" title="volatility-calibrated brick step (daily, trailing 180-day)" style="font-size:10px;color:var(--text-muted);margin-left:6px">◼ '+p.step+'pp</span>';
-      if(p.bosDir&&p.bosDir===p.finalDir)top+='<span class="bos '+(p.bosDir==='up'?'up':'dn')+'" title="15M break of structure in the trend direction — latest closed M15 closed '+(p.bosDir==='up'?'above the prior 8-candle high':'below the prior 8-candle low')+'">⚡ BoS '+(p.bosDir==='up'?'▲':'▼')+'</span>';
+      if(p.bosDir&&p.bosDir===p.finalDir)top+='<span class="bos '+(p.bosDir==='up'?'up':'dn')+'" title="Break of structure in the trend direction — the latest completed H1 index close broke its prior-2 H1 range (the same H1 prior-2 rule the pair ranking and the email alert use). The index has no native candles, so H1 bars are built from the M15 basket snapshots.">⚡ H1 BoS '+(p.bosDir==='up'?'▲':'▼')+'</span>';
+      if(p.improving&&p.strengthDelta!=null)top+='<span class="imp" title="Strength extending — this currency has moved +'+p.strengthDelta.toFixed(1)+' log bps further in its '+(p.finalDir==='up'?'up':'down')+'-trend over the last hour (the single-currency analogue of a pair setup improving).">↑ extending +'+p.strengthDelta.toFixed(1)+'</span>';
       top+='</div>';
       card.innerHTML=top;
       if(p.flow&&p.available){ card.appendChild(miniSvg(p.flow,vMin,vMax)); }
