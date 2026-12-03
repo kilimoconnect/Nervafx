@@ -57,7 +57,8 @@ function structureDir(candles) {
 
 // H1 break of structure over the PRIOR 2 H1 candles: the latest completed H1 close breaks above the
 // max high / below the min low of the two preceding H1 candles. Returns 'up' | 'down' | null. The same
-// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source — a pair qualifies on either.
+// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source. H1 is required to qualify; H4
+// only rides along with H1 (ranking.js bosSources), so an H4-only break never counts as a BoS.
 const BOS_H1_PRIOR = 2;
 function bosDirH1Prior2(candles) {
   if (!candles || candles.length < BOS_H1_PRIOR + 1) return null;
@@ -427,7 +428,7 @@ module.exports = async function handler(req, res) {
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
         meta: { kind: 'index', step: cd.step, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range) and/or the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range), and the badge names which fired (H1, H4, or both). Each panel keeps its own activity axis. No orders.',
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
       });
     }
 
@@ -465,7 +466,8 @@ module.exports = async function handler(req, res) {
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
           const b = r.bos || {};
-          const sources = []; if (b.h1 === leanDir) sources.push('H1'); if (b.h4 === leanDir) sources.push('H4');
+          // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
+          const sources = []; if (b.h1 === leanDir) { sources.push('H1'); if (b.h4 === leanDir) sources.push('H4'); }
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
         });
       return res.json({
@@ -474,7 +476,7 @@ module.exports = async function handler(req, res) {
         line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
         meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE (the same positive-gap setups the 8-Index Compare ranks; negative-gap setups excluded); a pair in break-of-structure (H1 or H4) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE (the same positive-gap setups the 8-Index Compare ranks; negative-gap setups excluded); a pair in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 

@@ -203,13 +203,14 @@ test('combined {up,down} BoS object qualifies when the lean direction is present
   assert.strictEqual(alertable(downOnly).length, 0);
 });
 
-test('{h1,h4} BoS: H1-only, H4-only, and both each give one row naming the source(s)', () => {
+test('{h1,h4} BoS: H1 is required — H1 alone or H1+H4 qualify, H4 alone does NOT', () => {
   const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };  // lean up
   const h1Only = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: null } }));
   assert.strictEqual(h1Only.length, 1);
   assert.deepStrictEqual(h1Only[0].sources, ['H1']);
+  // H4 alone (H1 not broken) → NOT a BoS → no alert.
   const h4Only = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { h1: null, h4: 'up' } }));
-  assert.deepStrictEqual(h4Only[0].sources, ['H4']);
+  assert.strictEqual(h4Only.length, 0, 'H4-only break does not qualify');
   // BOTH fire → still ONE row, sources names both.
   const both = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: 'up' } }));
   assert.strictEqual(both.length, 1, 'two BoS still produce a single alert');
@@ -226,6 +227,9 @@ test('bosSources maps every supported bos shape to timeframe labels', () => {
   assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: 'up' } }), ['H1', 'H4']);
   assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: null } }), ['H1']);
   assert.deepStrictEqual(bosSources({ ...down, bos: { h1: 'down', h4: null } }), ['H1']);
+  // H4 alone never qualifies — H1 is required.
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: null, h4: 'up' } }), []);
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'down', h4: 'up' } }), []);
   assert.deepStrictEqual(bosSources({ ...up, bos: 'up' }), ['BoS']);        // legacy scalar
   assert.deepStrictEqual(bosSources({ ...up, bos: { up: true, down: false } }), ['BoS']); // legacy {up,down}
   assert.deepStrictEqual(bosSources({ ...up, bos: null }), []);
@@ -297,6 +301,10 @@ test('participationSeries weights a qualifying pair ×bosBoost when its BoS matc
   const wrong = participationSeries(s, 0.2, { bosByBar: { EUR_USD: [null, null, { h1: 'down', h4: null }] }, bosBoost: 2 });
   assert.ok(Math.abs(wrong[2].sum - 1.0) < 1e-9, 'opposing BoS → no boost (0.6 + 0.4)');
   assert.strictEqual(wrong[2].bos, 0);
+  // H4 alone (H1 absent) is NOT a BoS → no boost, not counted.
+  const h4only = participationSeries(s, 0.2, { bosByBar: { EUR_USD: [null, null, { h1: null, h4: 'up' }] }, bosBoost: 2 });
+  assert.ok(Math.abs(h4only[2].sum - 1.0) < 1e-9, 'H4-only → no boost (0.6 + 0.4)');
+  assert.strictEqual(h4only[2].bos, 0);
   // Default boost is ×2 when opts omitted entirely → same as the explicit case with no bosByBar: no boost.
   const plain = participationSeries(s, 0.2);
   assert.ok(Math.abs(plain[2].sum - 1.0) < 1e-9);

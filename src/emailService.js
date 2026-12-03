@@ -1468,8 +1468,9 @@ function cmeStructureAlertEmail(signal, tz) {
 // ── Inverted Flow: setup pair + Break of Structure alert ─────────────────────
 // data = { asOfUtc, pairs: [{ pair, direction:'up'|'down', strong, weak, spread }] }
 // Each pair here has an active opposing-currency setup (positive gap, forming-gated) AND a break
-// of structure in that direction (H1: latest close broke its prior-2 range; and/or H4: latest H4 bar,
-// aggregated from H1, broke its prior-2 range). Candle-structure alignment is NOT required. No orders.
+// of structure in that direction. H1 is required (latest H1 close broke its prior-2 range); H4 (latest
+// H4 bar, aggregated from H1, broke its prior-2 range) only rides along WITH H1 — never H4 alone.
+// Candle-structure alignment is NOT required. No orders.
 function _fmtEat(iso) {
   const d = new Date(new Date(iso).getTime() + 3 * 60 * 60 * 1000);
   const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -1509,10 +1510,10 @@ function bosAlertEmail(data) {
     subject,
     html: baseLayout(`
       <h2>Break of Structure — setup pairs</h2>
-      <p class="sub">${_fmtEat(data.asOfUtc)} · H1 or H4 BoS in the trend direction · positive gap</p>
+      <p class="sub">${_fmtEat(data.asOfUtc)} · H1 (optionally with H4) BoS in the trend direction · positive gap</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one), the signed gap the lean has gained since it formed is positive, and a break of structure fired in that direction — on the H1 (the latest closed H1 candle broke its prior-2-candle range), on the H4 (the latest H4 bar, aggregated from H1, broke its prior-2-bar range), or both. The badge on each pair names which timeframe(s) fired; a pair with both still counts as one alert. "Gap since setup" is that signed pp gain. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one), the signed gap the lean has gained since it formed is positive, and a break of structure fired in that direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (the latest H4 bar, aggregated from H1, broke its prior-2-bar range). H1 is required — an H4 break on its own does not qualify. The badge on each pair names which timeframe(s) fired; a pair with both still counts as one alert. "Gap since setup" is that signed pp gain. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }

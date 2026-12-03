@@ -4,7 +4,7 @@
  * Shared pair-ranking + alert-trigger logic for the Inverted Flow compare view.
  *
  * Single source of truth for which pairs have an active "opposing-currency" setup and its signed gap,
- * and for the ⚡ alert set (an H1 or H4 BoS in the lean direction). Both the frontend renderer and
+ * and for the ⚡ alert set (an H1, or H1+H4, BoS in the lean direction — never H4 alone). Both the frontend renderer and
  * the email-alert cron consume the rows produced here, so the logic lives in one place.
  *
  * DIRECTION comes from each currency's CURRENT confirmed Renko brick (continuous — no daily reset):
@@ -152,7 +152,8 @@ function participationSeries(series, gapMin, opts) {
       if (gap > gapMin) {
         let w = 1;
         const bb = pairBos ? pairBos[i] : null;
-        if (bb && (bb.h1 === curLean || bb.h4 === curLean)) { w = bosBoost; bos[i] += 1; }
+        // BoS requires H1 (H1 alone, or H1+H4) — an H4-only break does not count.
+        if (bb && bb.h1 === curLean) { w = bosBoost; bos[i] += 1; }
         sum[i] += gap * w; count[i] += 1;
       }
     }
@@ -215,21 +216,25 @@ function isAligned(r) {
   return (r.struct === 'up' || r.struct === 'down') && ((r.struct === 'up') === r.leanUp);
 }
 
-// The timeframes whose BoS fired in the lean direction, e.g. ['H1'], ['H4'], or ['H1','H4'].
-// `r.bos` is normally {h1,h4}; legacy {up,down} and a scalar direction are mapped too.
+// The timeframes whose BoS counts in the lean direction. H1 is REQUIRED: a BoS is either H1 alone
+// (['H1']) or H1 together with H4 (['H1','H4']) — H4 on its own never qualifies. So an H4-only break
+// (H1 not broken, or broken the other way) yields []. `r.bos` is normally {h1,h4}; legacy {up,down}
+// and a scalar direction map to ['BoS'] (timeframe unknown, treated as satisfying the H1 requirement).
 function bosSources(r) {
   const want = r.leanUp ? 'up' : 'down';
   const b = r.bos, out = [];
   if (!b) return out;
   if (typeof b === 'string') { if (b === want) out.push('BoS'); return out; }
-  if ('h1' in b || 'h4' in b) { if (b.h1 === want) out.push('H1'); if (b.h4 === want) out.push('H4'); return out; }
+  if ('h1' in b || 'h4' in b) {
+    if (b.h1 === want) { out.push('H1'); if (b.h4 === want) out.push('H4'); }   // H4 only rides along with H1
+    return out;
+  }
   if (b[want]) out.push('BoS');   // legacy {up,down} — timeframe unknown
   return out;
 }
 
-// A break of structure fired in the lean direction — from the H1 (latest close breaks its prior-2
-// range) and/or the H4 (the same rule on H4 bars aggregated from H1). True if EITHER timeframe
-// matches; both counts as one qualifying BoS, not two.
+// A break of structure fired in the lean direction. H1 is required — H1 alone, or H1+H4 together;
+// an H4-only break does not count. Both timeframes together is still one qualifying BoS, not two.
 function hasBos(r) {
   return bosSources(r).length > 0;
 }

@@ -528,8 +528,9 @@
     shown.forEach(function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
       var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
-      if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir)srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } else if(b[leanDir])srcs.push('BoS'); }
-      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 = latest H1 close broke its prior-2 range; H4 = latest H4 close (aggregated from H1) broke its prior-2 range. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
+      if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
+      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required (latest H1 close broke its prior-2 range); H4 (latest H4 close, aggregated from H1, broke its prior-2 range) only rides along with H1 — never H4 alone. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+'</td>'
         +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
