@@ -515,35 +515,32 @@
   function buildPairStrength(rows){
     rows = rows || [];
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
-    // The table shows EXACTLY the alert set: a setup is listed only when its gap exceeds GAP_FLOOR
-    // (0.001 pp) AND it has a trend-direction BoS OR is improving (gap widening ≥ IMPROVE_MIN over the
-    // last hour). A setup with no BoS and no improving momentum is hidden here (and not emailed).
-    // Mirrors alertable() in research/flow/ranking.js (same floor + trigger the email alert uses).
+    // Every pair with an active opposing setup (already forming-gated) is ranked by gap, with NO
+    // candle-structure alignment gate. A setup is shown only once its gap exceeds GAP_FLOOR (0.001 pp)
+    // — so freshly-formed ~0-gap setups and negative-gap setups (the lean losing ground) are hidden.
+    // Mirrors GAP_FLOOR_PP in research/flow/ranking.js (same floor the email alert uses).
     var GAP_FLOOR=0.001;
-    // Trend-direction BoS sources for a row (H1 required — H1 alone or H1+H4, never H4 alone).
-    function rowSrcs(r){ var leanDir=r.leanUp?'up':'down', b=r.bos, s=[]; if(b){ if(typeof b==='string'){ if(b===leanDir)s.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ s.push('H1'); if(b.h4===leanDir)s.push('H4'); } } else if(b[leanDir])s.push('BoS'); } return s; }
-    function rowImp(r){ return r.gapDelta!=null && Number(r.gapDelta)>=IMPROVE_MIN; }
-    function rowQualifies(r){ return r.gap>GAP_FLOOR && (rowSrcs(r).length>0 || rowImp(r)); }
-    var shown=rows.filter(rowQualifies);
-    var nHidden=rows.length-shown.length;
+    var shown=rows.filter(function(r){ return r.gap>GAP_FLOOR; });
+    var nNeg=rows.length-shown.length;
     var maxG=1; shown.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(nHidden>0) notes.push('<b class="hid">'+nHidden+' active setup'+(nHidden===1?'':'s')+' hidden</b> — only setups with a break of structure or improving momentum (gap widening ≥ 0.15 pp/1h), and gap &gt; 0.001 pp, are shown.');
+    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.001 pp hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
     var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
       +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing)">1h&nbsp;Δ&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No pairs with a break of structure or improving momentum right now.</td></tr>'; }
+    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
     shown.forEach(function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
+      var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
       // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
-      var srcs=rowSrcs(r);
+      if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required (latest H1 close broke its prior-2 range); H4 (latest H4 close, aggregated from H1, broke its prior-2 range) only rides along with H1 — never H4 alone. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       // Momentum (1h gap change): improving if the gap widened ≥ IMPROVE_MIN over the last hour. An
       // improving setup gets its own badge; deterioration shows in the column only (no badge).
       var d=(r.gapDelta==null)?null:Number(r.gapDelta);
-      var improving=rowImp(r);
+      var improving=(d!=null&&d>=IMPROVE_MIN);
       var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d.toFixed(3)+' pp over the last hour (lean gaining ground). Triggers an email alert.">↑ improving +'+d.toFixed(3)+'</span>'):'';
       var momCls=(d==null)?'flat':(d>0?'up':(d<0?'dn':'flat'));
       var momStr=(d==null)?'—':((d>0?'▲ +':(d<0?'▼ ':'~ '))+d.toFixed(3));
