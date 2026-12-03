@@ -17,11 +17,55 @@
 
 const { getClient, cors } = require('./_db');
 const { loadTf, loadM15Parallel, loadH1Parallel } = require('../research/comparison/dbload');
-const { PAIRS, M15_MS, H1_MS, H4_MS } = require('../research/comparison/config');
+const { PAIRS, CURRENCIES, M15_MS, H1_MS, H4_MS } = require('../research/comparison/config');
 const { structure, aggregateH4, latestChoch } = require('../research/choch/structure');
 
 const CHOCH_VERSION = 'choch-1.0.0';
 const STRENGTH = { M15: 3, H1: 3, H4: 2 };  // fractal half-width per timeframe (bars each side of a pivot)
+// Currency-strength driver: on H1, EMA20 vs EMA50 per pair votes its base/quote up or down; each
+// currency's score = Σ votes over its 7 pairs (range −7..+7). A currency is "strong" at ≥ +STRONG_MIN,
+// "weak" at ≤ WEAK_MAX. A pair is a driver setup when one currency is strong and the other weak.
+const EMA_FAST = 20, EMA_SLOW = 50, STRONG_MIN = 3, WEAK_MAX = -3;
+
+// Final EMA value of a series (seeded on the first point). Returns null when there are fewer than `n`.
+function emaLast(vals, n) {
+  if (!vals || vals.length < n) return null;
+  const k = 2 / (n + 1);
+  let e = vals[0];
+  for (let i = 1; i < vals.length; i++) e = vals[i] * k + e * (1 - k);
+  return e;
+}
+
+// Currency strength from H1 EMA20 vs EMA50 across all 28 pairs at the cutoff. Returns the per-currency
+// scores (ranked strong→weak) and the driver pairs (one strong currency vs one weak, direction toward
+// the strong one).
+function currencyStrength(h1by, cutoffMs) {
+  const score = {}, up = {}, down = {};
+  CURRENCIES.forEach((c) => { score[c] = 0; up[c] = 0; down[c] = 0; });
+  PAIRS.forEach((p) => {
+    const closes = completedBy(h1by[p], H1_MS, cutoffMs).map((c) => c.close);
+    const f = emaLast(closes, EMA_FAST), s = emaLast(closes, EMA_SLOW);
+    if (f == null || s == null || f === s) return;
+    const [b, qc] = p.split('_');
+    if (f > s) { score[b]++; score[qc]--; up[b]++; down[qc]++; }      // base bullish → base strong, quote weak
+    else { score[b]--; score[qc]++; down[b]++; up[qc]++; }
+  });
+  const label = (sc) => (sc >= STRONG_MIN ? 'strong' : sc <= WEAK_MAX ? 'weak' : 'neutral');
+  const scores = CURRENCIES.map((c) => ({ ccy: c, score: score[c], up: up[c], down: down[c], label: label(score[c]) }))
+    .sort((a, b) => b.score - a.score || (a.ccy < b.ccy ? -1 : 1));
+  const drivers = [];
+  PAIRS.forEach((p) => {
+    const [b, qc] = p.split('_');
+    const lb = label(score[b]), lq = label(score[qc]);
+    let strongCcy = null, weakCcy = null, dir = null;
+    if (lb === 'strong' && lq === 'weak') { strongCcy = b; weakCcy = qc; dir = 'up'; }
+    else if (lb === 'weak' && lq === 'strong') { strongCcy = qc; weakCcy = b; dir = 'down'; }
+    if (!strongCcy) return;
+    drivers.push({ pair: p, disp: disp(p), strongCcy, weakCcy, dir, scoreStrong: score[strongCcy], scoreWeak: score[weakCcy], spread: score[strongCcy] - score[weakCcy] });
+  });
+  drivers.sort((a, b) => b.spread - a.spread || (a.pair < b.pair ? -1 : 1));
+  return { scores, drivers, fast: EMA_FAST, slow: EMA_SLOW, strongMin: STRONG_MIN, weakMax: WEAK_MAX };
+}
 const TF = {
   M15: { ms: M15_MS, lookbackDays: 10, show: 260 },
   H1:  { ms: H1_MS,  lookbackDays: 45, show: 320 },
@@ -58,10 +102,11 @@ module.exports = async function handler(req, res) {
         const cells = { M15: summarizeCount(m15, 'M15', counts), H1: summarizeCount(h1, 'H1', counts), H4: summarizeCount(h4, 'H4', counts) };
         return { pair: p, disp: disp(p), ...cells };
       });
+      const ccyStrength = currencyStrength(h1by, now);
       return res.json({
         ok: true, version: CHOCH_VERSION, view: 'overview', asOfUtc: iso(asOfMs),
-        strength: STRENGTH, counts, pairs: rows,
-        disclaimer: 'Swing-structure CHoCH over completed candles (M15/H1 stored; H4 aggregated from H1 at fixed 4h UTC buckets), UNVALIDATED. Trend = the direction of the last decisive swing break; CHoCH = a close beyond the last opposing swing (a reversal that flips the trend); BoS = a close beyond the last swing in the trend direction (continuation). Fractal strength ' + JSON.stringify(STRENGTH) + ' bars. No orders.',
+        strength: STRENGTH, counts, pairs: rows, ccyStrength, drivers: ccyStrength.drivers,
+        disclaimer: 'Swing-structure CHoCH over completed candles (M15/H1 stored; H4 aggregated from H1 at fixed 4h UTC buckets), UNVALIDATED. Trend = the direction of the last decisive swing break; CHoCH = a close beyond the last opposing swing (a reversal that flips the trend); BoS = a close beyond the last swing in the trend direction (continuation). Fractal strength ' + JSON.stringify(STRENGTH) + ' bars. Currency strength = per-currency Σ of H1 EMA' + EMA_FAST + '-vs-EMA' + EMA_SLOW + ' votes across its 7 pairs (−7..+7); strong ≥ +' + STRONG_MIN + ', weak ≤ ' + WEAK_MAX + '; a driver pair is one strong currency vs one weak. No orders.',
       });
     }
 

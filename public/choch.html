@@ -43,6 +43,29 @@
   .legend .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
   .legend .ln{width:18px;height:0;border-top:2px solid var(--c-level);display:inline-block}
   .legend .ln.dash{border-top-style:dashed;border-color:var(--c-broken)}
+  /* currency strength + driver pairs */
+  .drv{margin:20px 0 2px;padding-top:16px;border-top:1px solid var(--border)}
+  .drvgrid{display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:26px;align-items:start}
+  @media(max-width:860px){.drvgrid{grid-template-columns:1fr;gap:18px}}
+  .drv h3{font-size:15px;font-weight:800;margin:0 0 4px;color:var(--text)}
+  .drv .sub{font-size:11.5px;color:var(--text-muted);margin:0 0 10px}
+  .ccybars{display:flex;flex-direction:column;gap:6px}
+  .ccyrow{display:grid;grid-template-columns:40px 1fr 54px;align-items:center;gap:9px;font-size:12px}
+  .ccyrow .nm{font-weight:800;color:var(--text)}
+  .ccyrow .track{position:relative;height:15px;background:var(--bg-card);border:1px solid var(--border);border-radius:7px;overflow:hidden}
+  .ccyrow .mid{position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--flow-axis);opacity:.5}
+  .ccyrow .fill{position:absolute;top:1px;bottom:1px;border-radius:5px}
+  .ccyrow .fill.pos{left:50%;background:rgba(25,201,132,.6)}
+  .ccyrow .fill.neg{right:50%;background:rgba(246,70,93,.6)}
+  .ccyrow .sc{text-align:right;font-variant-numeric:tabular-nums;font-weight:800}
+  .ccyrow .sc.s{color:var(--c-up)}.ccyrow .sc.w{color:var(--c-dn)}.ccyrow .sc.n{color:var(--text-muted)}
+  .ccyrow .nm .lbl{font-size:9px;font-weight:800;letter-spacing:.03em;margin-left:4px;padding:0 4px;border-radius:4px;border:1px solid}
+  .ccyrow .nm .lbl.s{color:var(--c-up);border-color:rgba(25,201,132,.5)}
+  .ccyrow .nm .lbl.w{color:var(--c-dn);border-color:rgba(246,70,93,.5)}
+  .drvtbl td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+  .drvtbl .s{color:var(--c-up)}.drvtbl .w{color:var(--c-dn)}
+  .drvtbl .drvdir .t.up{color:var(--c-up);font-weight:800}.drvtbl .drvdir .t.dn{color:var(--c-dn);font-weight:800}
+  .drvempty{color:var(--text-muted);font-style:italic;padding:14px 8px}
   /* MTF table */
   .mtf{margin:22px 0 2px;padding-top:16px;border-top:1px solid var(--border)}
   .mtf h3{font-size:15px;font-weight:800;margin:0 0 4px;color:var(--text)}
@@ -127,6 +150,26 @@
   <div class="charthdr" id="charthdr"></div>
   <div class="chartwrap"><div id="chartbox"></div></div>
   <div class="legend" id="legend"></div>
+
+  <section class="drv">
+    <div class="drvgrid">
+      <div class="drvcol">
+        <h3>Currency strength <span class="mut" style="font-weight:600;font-size:12px">· H1 EMA20 vs EMA50</span></h3>
+        <div class="sub">Each currency's score = its EMA20‑over‑EMA50 vote across its 7 pairs (−7 … +7). Strong ≥ +3, weak ≤ −3.</div>
+        <div id="ccyStrength" class="ccybars"><div class="mut" style="font-size:12px">Loading…</div></div>
+      </div>
+      <div class="drvcol">
+        <h3>Driver pairs <span class="mut" style="font-weight:600;font-size:12px">· strong vs weak</span></h3>
+        <div class="sub">One currency strong, the other weak — the strength divergence is the main driver. Direction is toward the strong currency. Click to chart.</div>
+        <div style="overflow-x:auto">
+          <table class="mtbl drvtbl">
+            <thead><tr><th>Pair</th><th>Driver</th><th>Strong</th><th>Weak</th><th>Spread</th></tr></thead>
+            <tbody id="drvBody"><tr><td colspan="5" class="mut" style="padding:14px">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <section class="mtf">
     <h3>Multi-timeframe structure — all pairs</h3>

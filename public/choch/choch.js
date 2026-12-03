@@ -117,7 +117,42 @@
     return '<div class="cell">' + top + sub + '</div>';
   }
 
+  function renderStrength(j) {
+    var cs = j.ccyStrength || null, box = el('ccyStrength');
+    if (box && cs && cs.scores) {
+      box.innerHTML = cs.scores.map(function (s) {
+        var pct = Math.min(100, Math.abs(s.score) / 7 * 100) * 0.5;  // half-track max
+        var fill = s.score >= 0 ? '<span class="fill pos" style="width:' + pct + '%"></span>' : '<span class="fill neg" style="width:' + pct + '%"></span>';
+        var lbl = s.label === 'strong' ? '<span class="lbl s">STR</span>' : s.label === 'weak' ? '<span class="lbl w">WK</span>' : '';
+        var scCls = s.label === 'strong' ? 's' : s.label === 'weak' ? 'w' : 'n';
+        return '<div class="ccyrow"><span class="nm">' + s.ccy + lbl + '</span>' +
+          '<span class="track"><span class="mid"></span>' + fill + '</span>' +
+          '<span class="sc ' + scCls + '">' + (s.score >= 0 ? '+' : '') + s.score + '</span></div>';
+      }).join('');
+    }
+    var dbody = el('drvBody'), drivers = j.drivers || [];
+    if (dbody) {
+      if (!drivers.length) {
+        dbody.innerHTML = '<tr><td colspan="5" class="drvempty">No pair currently has one strong currency and one weak currency.</td></tr>';
+      } else {
+        dbody.innerHTML = drivers.map(function (d) {
+          var up = d.dir === 'up';
+          return '<tr data-pair="' + d.pair + '"' + (d.pair === S.instrument ? ' class="sel"' : '') + '>' +
+            '<td class="pair">' + d.disp + '</td>' +
+            '<td class="drvdir"><span class="t ' + (up ? 'up' : 'dn') + '">' + (up ? '▲ buy' : '▼ sell') + '</span> <span class="mut">' + d.strongCcy + ' · sell ' + d.weakCcy + '</span></td>' +
+            '<td class="num s">' + d.strongCcy + ' +' + d.scoreStrong + '</td>' +
+            '<td class="num w">' + d.weakCcy + ' ' + d.scoreWeak + '</td>' +
+            '<td class="num">' + d.spread + '</td></tr>';
+        }).join('');
+        Array.prototype.forEach.call(dbody.querySelectorAll('tr[data-pair]'), function (tr) {
+          tr.addEventListener('click', function () { selectPair(tr.getAttribute('data-pair')); });
+        });
+      }
+    }
+  }
+
   function renderTable(j) {
+    renderStrength(j);
     var body = el('mtfBody');
     var rows = j.pairs || [];
     var html = '';
@@ -154,8 +189,11 @@
   function selectPair(p) {
     S.instrument = p;
     if (el('instSel').value !== p) el('instSel').value = p;
-    Array.prototype.forEach.call(el('mtfBody').querySelectorAll('tr'), function (tr) {
-      tr.classList.toggle('sel', tr.getAttribute('data-pair') === p);
+    ['mtfBody', 'drvBody'].forEach(function (id) {
+      var b = el(id); if (!b) return;
+      Array.prototype.forEach.call(b.querySelectorAll('tr'), function (tr) {
+        tr.classList.toggle('sel', tr.getAttribute('data-pair') === p);
+      });
     });
     loadSingle();
   }
