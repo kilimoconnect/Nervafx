@@ -26,6 +26,12 @@ const { PAIRS } = require('../comparison/config');
 // this many pp since the setup began. Keeps the table and the alert focused on movers.
 const GAP_MIN_PP = 0.2;
 
+// Minimum gap for a setup to be SHOWN in the ranking and to be ELIGIBLE to alert: the gap since the
+// setup formed must exceed this many pp. Excludes freshly-formed setups whose gap is still ~0 (the
+// lean has not gained any ground yet) as well as negative-gap setups — so a brand-new opposing brick
+// with a BoS but no gained ground does not fire. Both the 8-Index Compare list and the alert use it.
+const GAP_FLOOR_PP = 0.001;
+
 // IMPROVEMENT / DETERIORATION — the gap's own recent momentum. `gapDelta` = how much the signed gap
 // has WIDENED over the trailing IMPROVE_WINDOW_MS (default 1h). Because the gap is a per-snapshot
 // value, its change over a window equals the change in the (green − red) spread over that window, so
@@ -269,15 +275,15 @@ function isImproving(r, minPp) {
   return !!r && r.gapDelta != null && r.gapDelta >= m;
 }
 
-// The alert trigger set: active-setup pairs with a POSITIVE gap (the lean is ahead since the setup
-// formed) that EITHER have a trend-direction BoS OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_PP
-// over the window). No minimum-gap floor and no candle-structure alignment — negative-gap setups are
-// excluded. ONE row per pair even when both timeframes fire; `sources` names the BoS timeframes and
-// `improving`/`gapDelta` name the momentum trigger. Returns [{ pair, direction, strong, weak, gap,
-// gapDelta, sources, improving, hasBos }] in gap-desc order.
+// The alert trigger set: active-setup pairs whose gap exceeds GAP_FLOOR_PP (the lean is meaningfully
+// ahead since the setup formed — not a brand-new, ~0-gap setup) that EITHER have a trend-direction BoS
+// OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_PP over the window). No candle-structure
+// alignment — negative- and ~0-gap setups are excluded. ONE row per pair even when both timeframes
+// fire; `sources` names the BoS timeframes and `improving`/`gapDelta` name the momentum trigger.
+// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, improving, hasBos }] in gap-desc order.
 function alertable(rows) {
   return (rows || [])
-    .filter((r) => r.gap > 0 && (hasBos(r) || isImproving(r)))
+    .filter((r) => r.gap > GAP_FLOOR_PP && (hasBos(r) || isImproving(r)))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),
@@ -285,4 +291,4 @@ function alertable(rows) {
     }));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, GAP_MIN_PP, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_PP };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, GAP_MIN_PP, GAP_FLOOR_PP, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_PP };

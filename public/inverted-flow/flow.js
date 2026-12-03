@@ -515,16 +515,18 @@
   function buildPairStrength(rows){
     rows = rows || [];
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
-    // Every pair with an active opposing setup (already forming-gated) is ranked by gap — no minimum
-    // gap and NO candle-structure alignment gate. Only NEGATIVE-gap setups (the lean losing ground
-    // since it formed) are hidden.
-    var shown=rows.filter(function(r){ return r.gap>=0; });
+    // Every pair with an active opposing setup (already forming-gated) is ranked by gap, with NO
+    // candle-structure alignment gate. A setup is shown only once its gap exceeds GAP_FLOOR (0.001 pp)
+    // — so freshly-formed ~0-gap setups and negative-gap setups (the lean losing ground) are hidden.
+    // Mirrors GAP_FLOOR_PP in research/flow/ranking.js (same floor the email alert uses).
+    var GAP_FLOOR=0.001;
+    var shown=rows.filter(function(r){ return r.gap>GAP_FLOOR; });
     var nNeg=rows.length-shown.length;
     var maxG=1; shown.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with a negative gap hidden</b> — the lean has lost ground since the setup formed.');
+    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.001 pp hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
     var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
       +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing)">1h&nbsp;Δ&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';

@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable } = require('../../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, GAP_FLOOR_PP } = require('../../research/flow/ranking');
 
 // A per-currency series: index-aligned ms / pp / confirmed-brick-direction arrays (what
 // computeCompareData builds from each index's continuous Renko). ms are 15 min apart (M15), so the
@@ -362,11 +362,34 @@ test('a pair is alertable on any POSITIVE gap with a BoS; a non-positive gap nev
   const rNeg = rankedSetups(neg, { EUR_USD: 'up' }, { EUR_USD: { up: true, down: false } });
   assert.ok(rowFor(rNeg, 'EUR_USD').gap < 0, 'gap is negative');
   assert.strictEqual(alertable(rNeg).length, 0, 'negative gap does not alert');
-  // gap = 0.18 (small but positive) with a BoS → alerts now (no +0.200 floor).
+  // gap = 0.18 (small but positive) with a BoS → alerts (above the 0.001 floor, no +0.200 floor).
   const small = { EUR: series(['up', 'up'], [0, 0.15]), USD: series(['down', 'down'], [0, -0.03]) };
   const rSmall = rankedSetups(small, { EUR_USD: 'up' }, { EUR_USD: { up: true, down: false } });
   assert.ok(Math.abs(rowFor(rSmall, 'EUR_USD').gap - 0.18) < 1e-9);
   assert.strictEqual(alertable(rSmall).length, 1, 'small positive gap alerts');
+});
+
+test('a gap at or below the 0.001 floor never alerts, even with a BoS or improvement', () => {
+  assert.ok(Math.abs(GAP_FLOOR_PP - 0.001) < 1e-12, 'floor is 0.001 pp');
+  // A freshly-formed setup: opposing bricks appear at the last bar, gap === 0 (and gapDelta === 0).
+  const fresh = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.1]),   // EUR not moving at the flip bar
+    USD: series([null, null, 'down'], [0, 0, 0]),       // USD brick confirms down only at the last bar
+  };
+  const rFresh = rankedSetups(fresh, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: 'up' } });
+  const r = rowFor(rFresh, 'EUR_USD');
+  assert.ok(r && Math.abs(r.gap) < 1e-9, 'gap is ~0 at a just-formed setup');
+  assert.strictEqual(alertable(rFresh).length, 0, 'BoS on a 0-gap setup does not alert');
+  // A tiny positive gap of 0.0005 (≤ floor) with a BoS → still no alert.
+  const tiny = { EUR: series(['up', 'up'], [0, 0.0003]), USD: series(['down', 'down'], [0, -0.0002]) };
+  const rTiny = rankedSetups(tiny, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: null } });
+  assert.ok(Math.abs(rowFor(rTiny, 'EUR_USD').gap - 0.0005) < 1e-9, 'gap = 0.0005 (≤ floor)');
+  assert.strictEqual(alertable(rTiny).length, 0, 'gap ≤ 0.001 is below the floor');
+  // 0.0015 (> floor) with a BoS → alerts.
+  const over = { EUR: series(['up', 'up'], [0, 0.001]), USD: series(['down', 'down'], [0, -0.0005]) };
+  const rOver = rankedSetups(over, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: null } });
+  assert.ok(Math.abs(rowFor(rOver, 'EUR_USD').gap - 0.0015) < 1e-9, 'gap = 0.0015 (> floor)');
+  assert.strictEqual(alertable(rOver).length, 1, 'gap above the floor alerts');
 });
 
 // ===================== improvement / deterioration (gap momentum) =====================
