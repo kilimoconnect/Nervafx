@@ -40,12 +40,13 @@ const DEFAULT_INDEX_STEP_PP = 0.15;
 // step is recomputed each EAT day from the last `lookbackDays` days, so it tracks the market; the
 // cadence (bricks/day) is the fixed design parameter and the step floats.
 //   step_ccy = clamp( meanDailyRangePp_ccy / targetBricksPerDay , floorPp , ∞ ) rounded to roundPp
-// calibratedTf: the resolution used only for the volatility estimate (H1 is plenty for a daily range
-// and ~4× lighter to load than M15; the cross-currency ratios are unchanged). targetBricksPerDay 2.5
-// keeps USD ≈ 0.15 at the 180-day baseline, with the others spread by volatility (JPY≈0.17, EUR≈0.10).
+// calibratedTf: the resolution for the volatility estimate. M15 matches the resolution the live index
+// Renko actually runs on, so the measured daily range (and the ~bricks/day cadence) is faithful rather
+// than the ~10% under-estimate H1 gives; heavier to load, but cached once per EAT day. targetBricksPerDay
+// 2.5 keeps USD ≈ 0.15 at the 180-day baseline, with the others spread by volatility (JPY≈0.17, EUR≈0.10).
 const INDEX_CALIBRATION = {
   lookbackDays: 180,
-  calibratedTf: 'H1',
+  calibratedTf: 'M15',
   targetBricksPerDay: 2.5,
   floorPp: 0.10,
   roundPp: 0.01,
