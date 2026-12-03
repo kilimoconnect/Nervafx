@@ -486,21 +486,22 @@ module.exports = async function handler(req, res) {
 
     if (view === 'participation') {
       // Market participation = the SUM of the gap-since-setup across every currently-qualifying pair
-      // (active opposing-currency setup with a POSITIVE gap — the same positive-gap pairs the 8-Index
-      // Compare list shows; negative-gap setups excluded), as a continuous 15M series. It is ZERO when
-      // no pair qualifies, and rises as more pairs set up and their gaps widen. Reuses the compare
-      // engine; trailing display window (?days, cap 14).
+      // that is in BREAK OF STRUCTURE in its setup direction (active opposing-currency setup, POSITIVE
+      // gap, AND a trend-direction BoS — H1 alone or H1+H4, never H4 alone). A pair with NO BoS adds
+      // nothing. It is ZERO when no BoS pair qualifies, and rises as more BoS pairs set up and their
+      // gaps widen. Reuses the compare engine; trailing display window (?days, cap 14).
       const cd = await computeCompareData(sb, { view: 'participation' }, asOfMs);
       if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
-      // Per-bar BoS direction per pair across the series timeline, so a pair in break-of-structure lifts
-      // participation (its gap is weighted ×BOS_BOOST) consistently through history, not just at "now".
-      const BOS_BOOST = 2;
+      // Per-bar BoS direction per pair across the series timeline, so only pairs in break-of-structure
+      // contribute — consistently through history, not just at "now".
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
       const bosByBar = {};
       PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs); });
       // requireForming: a pair counts at a bar only when both currencies' forming direction (= confirmed
       // Renko direction) opposes — the SAME qualification concept the 8-Index Compare list uses.
-      const full = participationSeries(cd.series, 0, { bosByBar, bosBoost: BOS_BOOST, requireForming: true });
+      // requireBos: a pair contributes ONLY while it has a trend-direction BoS (no BoS → no sum).
+      // collectPairs: attach the contributing pairs per bar so the chart can list them on hover.
+      const full = participationSeries(cd.series, 0, { bosByBar, requireForming: true, requireBos: true, collectPairs: true });
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
@@ -508,12 +509,14 @@ module.exports = async function handler(req, res) {
       const pts = full.filter((pt) => pt.ms >= fromMs && !isWeekendEat(pt.ms));
       const last = pts.length ? pts[pts.length - 1] : { sum: 0, count: 0, bos: 0 };
       // Draw the participation VALUE itself as a continuous line over time: at each M15 snapshot it is
-      // the SUM of the signed gap-since-setup across the qualifying pairs (the 8-Index Compare list),
-      // BoS pairs weighted ×BOS_BOOST. It is 0 when no pair qualifies — shown as a flat 0, not hidden.
-      const line = pts.map((pt) => ({ t: pt.ms, v: pt.sum, count: pt.count, bos: pt.bos || 0 }));
-      // The qualifying pairs that make up the current value, gap-desc — the SAME forming-gated set the
-      // 8-Index Compare list shows, so the contributor list matches the (now forming-gated) series.
-      // A pair whose own BoS points the same way as its setup lean is flagged (and weighted ×BOS_BOOST).
+      // the SUM of the signed gap-since-setup across the BoS pairs. It is 0 when no BoS pair qualifies —
+      // shown as a flat 0, not hidden. Each point carries the contributing pairs for the hover list.
+      const line = pts.map((pt) => ({
+        t: pt.ms, v: pt.sum, count: pt.count, bos: pt.bos || 0,
+        pairs: (pt.pairs || []).map((x) => ({ p: x.pair, u: x.leanUp, g: Math.round(x.gap * 1000) / 1000 })),
+      }));
+      // The qualifying pairs that make up the current value, gap-desc — positive gap AND a trend-direction
+      // BoS (the only pairs that contribute to the sum).
       const contributors = (cd.pairRowsGated || []).filter((r) => r.gap > 0)
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
@@ -521,14 +524,15 @@ module.exports = async function handler(req, res) {
           // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
           const sources = []; if (b.h1 === leanDir) { sources.push('H1'); if (b.h4 === leanDir) sources.push('H4'); }
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
-        });
+        })
+        .filter((c) => c.bos);   // no BoS → not part of the sum, so not a contributor
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation', render: 'line',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
-        meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
+        meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE (the same positive-gap setups the 8-Index Compare ranks; negative-gap setups excluded); a pair in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE and that is in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction. A pair with no trend-direction BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no BoS pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 

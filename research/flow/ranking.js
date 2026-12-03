@@ -145,7 +145,12 @@ function rankedSetups(series, structures, bos, formingDirs) {
 //   opts.requireForming: when true, a pair only counts at a bar where BOTH currencies' FORMING brick
 //        matches their closed brick (green forming up, red forming down) — the same gate the 8-Index
 //        Compare list uses. Needs series[ccy].formDir. Off by default (back-compatible).
-// Returns one point per snapshot: [{ ms, sum, count, bos, score }] (score = sum ÷ count, avg).
+//   opts.requireBos: when true, a pair contributes ONLY when it has a trend-direction BoS at that bar
+//        (no BoS → no contribution to the sum); the ×bosBoost weight is NOT applied (every counted pair
+//        is a BoS pair, so a uniform boost would be meaningless). Off by default (back-compatible).
+//   opts.collectPairs: when true, each returned point also carries `pairs`: the contributing pairs at
+//        that bar, gap-desc, as [{ pair, leanUp, gap, bos }] — so the UI can list them on hover.
+// Returns one point per snapshot: [{ ms, sum, count, bos, score (, pairs) }] (score = sum ÷ count, avg).
 function participationSeries(series, gapMin, opts) {
   series = series || {};
   gapMin = (gapMin == null) ? GAP_MIN_PP : gapMin;
@@ -153,12 +158,15 @@ function participationSeries(series, gapMin, opts) {
   const bosByBar = opts.bosByBar || null;
   const bosBoost = (opts.bosBoost != null) ? opts.bosBoost : 2;
   const requireForming = !!opts.requireForming;
+  const requireBos = !!opts.requireBos;
+  const collectPairs = !!opts.collectPairs;
   // Canonical timeline = the longest available currency's ms (all share the synchronized grid).
   let ms = null;
   Object.keys(series).forEach((c) => { const s = series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; });
   if (!ms || ms.length < 2) return [];
   const N = ms.length;
   const sum = new Array(N).fill(0), count = new Array(N).fill(0), bos = new Array(N).fill(0);
+  const pairsAt = collectPairs ? Array.from({ length: N }, () => []) : null;
   PAIRS.forEach((pair) => {
     const pq = pair.split('_'), b = pq[0], q = pq[1];
     const sb = series[b], sq = series[q];
@@ -179,15 +187,24 @@ function participationSeries(series, gapMin, opts) {
       if (requireForming && !(gs.formDir && rs.formDir && gs.formDir[i] === 'up' && rs.formDir[i] === 'down')) continue;
       const gap = (gs.pp[i] - gs.pp[startIdx]) - (rs.pp[i] - rs.pp[startIdx]);
       if (gap > gapMin) {
-        let w = 1;
         const bb = pairBos ? pairBos[i] : null;
         // BoS requires H1 (H1 alone, or H1+H4) — an H4-only break does not count.
-        if (bb && bb.h1 === curLean) { w = bosBoost; bos[i] += 1; }
-        sum[i] += gap * w; count[i] += 1;
+        const hasB = !!(bb && bb.h1 === curLean);
+        // requireBos: no trend-direction BoS → this pair adds NOTHING to participation at this bar.
+        if (!(requireBos && !hasB)) {
+          let w = 1;
+          if (hasB) { if (!requireBos) w = bosBoost; bos[i] += 1; }
+          sum[i] += gap * w; count[i] += 1;
+          if (collectPairs) pairsAt[i].push({ pair, leanUp: (curLean === 'up'), gap, bos: hasB });
+        }
       }
     }
   });
-  return ms.map((m, i) => ({ ms: m, sum: sum[i], count: count[i], bos: bos[i], score: count[i] ? sum[i] / count[i] : 0 }));
+  return ms.map((m, i) => {
+    const o = { ms: m, sum: sum[i], count: count[i], bos: bos[i], score: count[i] ? sum[i] / count[i] : 0 };
+    if (collectPairs) o.pairs = pairsAt[i].slice().sort((a, b) => b.gap - a.gap);
+    return o;
+  });
 }
 
 // Market-MOVEMENT participation: the metric that empirically best explains (and best anticipates)

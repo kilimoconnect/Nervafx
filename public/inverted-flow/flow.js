@@ -440,13 +440,19 @@
     if(param&&param.time!=null){ t=param.time; obj=PLW.byTime[t]; }
     if(!obj){ var keys=Object.keys(PLW.byTime); if(keys.length){ t=keys[keys.length-1]; obj=PLW.byTime[t]; } }
     if(!obj){ leg.innerHTML=''; return; }
-    var boost=(S.data&&S.data.meta&&S.data.meta.bosBoost)||2;
-    leg.innerHTML='<b>'+Number(obj.v).toFixed(3)+' pp</b> participation · '
-      +'<span class="mut">Σ gap of <b>'+(obj.count||0)+'</b> pair'+(obj.count===1?'':'s')
-      +(obj.bos?' · <b>'+obj.bos+'</b> ⚡ BoS ×'+boost:'')+' · '+eatStamp(obj.ms)+'</span>';
+    // List the BoS pairs contributing at the hovered (or latest) bar — buy ▸ sell with the lean arrow
+    // and that pair's gap. Empty when participation is 0.
+    var pairs=obj.pairs||[];
+    var chips=pairs.map(function(x){
+      var pq=x.p.split('_'), buy=x.u?pq[0]:pq[1], sell=x.u?pq[1]:pq[0];
+      return '<span class="pchip '+(x.u?'up':'dn')+'">'+x.p.replace('_','/')+' <span class="bs">'+buy+'▸'+sell+'</span> <b>+'+Number(x.g).toFixed(3)+'</b></span>';
+    }).join('');
+    leg.innerHTML='<div class="plhead"><b>'+Number(obj.v).toFixed(3)+' pp</b> participation · '
+      +'<span class="mut"><b>'+(obj.count||0)+'</b> ⚡ BoS pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
+      +(chips?('<div class="pchips">'+chips+'</div>'):'<div class="pchips mut">no BoS pair at this point</div>');
   }
   // Participation drawn as a continuous LINE over time: value = Σ signed gap across the qualifying
-  // pairs (BoS pairs ×boost), 0 when none. Real EAT time on the x-axis (weekends already dropped).
+  // BoS pairs only (no BoS → no contribution), 0 when none. Real EAT time on the x-axis (weekends dropped).
   function partChart(line){
     var box=document.getElementById('partchartbox'); if(!box)return;
     if(!window.LightweightCharts){ box.innerHTML='<div class="banner warn">Chart library unavailable.</div>'; return; }
@@ -459,7 +465,7 @@
       localization:{timeFormatter:lwEatFull}, crosshair:{mode:0} });
     var area=chart.addAreaSeries({lineColor:'#38bdf8',topColor:'rgba(56,189,248,.26)',bottomColor:'rgba(56,189,248,.02)',lineWidth:2,priceLineVisible:false,crosshairMarkerVisible:true,baseLineVisible:false,priceFormat:{type:'price',precision:3,minMove:0.001}});
     var pts=[],byTime={},lastT=-Infinity;
-    line.forEach(function(p){ var t=Math.floor(p.t/1000); if(t<=lastT)t=lastT+1; lastT=t; pts.push({time:t,value:p.v}); byTime[t]={v:p.v,count:p.count,bos:p.bos,ms:p.t}; });
+    line.forEach(function(p){ var t=Math.floor(p.t/1000); if(t<=lastT)t=lastT+1; lastT=t; pts.push({time:t,value:p.v}); byTime[t]={v:p.v,count:p.count,bos:p.bos,ms:p.t,pairs:p.pairs||[]}; });
     area.setData(pts);
     var resize=function(){var b=document.getElementById('partchartbox'); if(b&&PLW&&PLW.chart)PLW.chart.applyOptions({width:b.clientWidth,height:b.clientHeight});};
     window.addEventListener('resize',resize);
@@ -472,12 +478,12 @@
     var d=S.data; destroyPLW(); host.innerHTML='';
     if(!d||!d.ok||!d.line){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Participation unavailable')+'</div>'; return; }
     var line=d.line, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
-    var boost=meta.bosBoost||2; var wDays=meta.windowDays||3;
+    var wDays=meta.windowDays||3;
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ranked pairs</h3>'
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ⚡ BoS pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
-      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+(cur.bos?', <b>'+cur.bos+'</b> in ⚡ BoS (×'+boost+')':'')+' (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with a <b>positive gap</b>, BoS pairs ×'+boost+' · <b>0 when no pair qualifies</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> pair'+((cur.count===1)?'':'s')+' in ⚡ BoS (0 when none)</span></div>'
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with a <b>positive gap</b> that are in <b>break of structure</b> (no BoS → no sum) · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
     if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
@@ -487,19 +493,19 @@
       var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
       host.appendChild(wrap);
       var cap=document.createElement('div'); cap.className='flowcap';
-      cap.textContent='Participation over time = the SUM of the gap-since-setup across the opposing-currency setups with a positive gap, BoS pairs weighted ×'+boost+'. It is 0 when no pair qualifies. Drag to pan · wheel to zoom.';
+      cap.textContent='Participation over time = the SUM of the gap-since-setup across the opposing-currency setups with a positive gap that are in break of structure (no BoS → no contribution). It is 0 when none qualify. Hover the line to list the contributing pairs at that point · drag to pan · wheel to zoom.';
       host.appendChild(cap);
       partChart(line);
     }
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];
     var tbl=document.createElement('div'); tbl.className='pairrank';
-    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' with a positive gap</span></h3>';
-    if(!cons.length){ h+='<div class="sub">No pair currently has a setup with a positive gap — participation is 0.</div>'; }
+    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' in ⚡ BoS with a positive gap</span></h3>';
+    if(!cons.length){ h+='<div class="sub">No pair currently has a positive-gap setup in break of structure — participation is 0.</div>'; }
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
       h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(pp)</th><th style="width:40%">Share</th></tr></thead><tbody>';
-      cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">⚡ '+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS ×'+boost+'</span>'):'';
+      cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">⚡ '+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS</span>'):'';
         h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+bb+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
         +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(3)+'</td>'
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.gap/maxG*100))+'%;background:var(--up)"></span></td></tr>'; });
@@ -606,8 +612,8 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of qualifying pairs (pp)</span>'
-        +'<span class="k">0 when no pair qualifies · higher = more/deeper setups</span>'
+      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of ⚡ BoS pairs (pp)</span>'
+        +'<span class="k">0 when no BoS pair qualifies · higher = more/deeper BoS setups</span>'
         +'<span class="k">qualifying = active setup with a positive gap</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>';
       var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';

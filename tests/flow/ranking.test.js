@@ -320,6 +320,48 @@ test('participationSeries weights a qualifying pair ×bosBoost when its BoS matc
   assert.strictEqual(plain[2].bos, 0);
 });
 
+test('participationSeries requireBos: only pairs with a lean-direction BoS add to the sum', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
+    USD: series(['down', 'down', 'down'], [0, -0.1, -0.3]),   // EUR_USD (gap 0.6) & GBP_USD (gap 0.4) lean up
+    GBP: series(['up', 'up', 'up'], [0, 0.05, 0.1]),
+  };
+  // Only EUR_USD has an up BoS at i=2. GBP_USD qualifies on gap but has NO BoS.
+  const bosByBar = { EUR_USD: [null, null, { h1: 'up', h4: null }] };
+  const ser = participationSeries(s, 0.2, { bosByBar, requireBos: true });
+  // requireBos → GBP_USD excluded; sum = EUR_USD gap 0.6 only (NO ×boost), count 1, bos 1.
+  assert.ok(Math.abs(ser[2].sum - 0.6) < 1e-9, 'only the BoS pair contributes, un-boosted');
+  assert.strictEqual(ser[2].count, 1, 'the no-BoS pair is not counted');
+  assert.strictEqual(ser[2].bos, 1);
+  // Without requireBos, both pairs count — the default still ×2-boosts the BoS pair → 0.6×2 + 0.4 = 1.6.
+  const open = participationSeries(s, 0.2, { bosByBar });
+  assert.ok(Math.abs(open[2].sum - 1.6) < 1e-9, 'default counts the no-BoS pair too (BoS pair boosted)');
+  assert.strictEqual(open[2].count, 2);
+  // No BoS anywhere + requireBos → nothing contributes → 0.
+  const none = participationSeries(s, 0.2, { requireBos: true });
+  assert.strictEqual(none[2].sum, 0);
+  assert.strictEqual(none[2].count, 0);
+});
+
+test('participationSeries collectPairs: each point lists its contributing pairs gap-desc', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
+    USD: series(['down', 'down', 'down'], [0, -0.1, -0.3]),
+    GBP: series(['up', 'up', 'up'], [0, 0.05, 0.1]),
+  };
+  const bosByBar = { EUR_USD: [null, null, { h1: 'up', h4: null }], GBP_USD: [null, null, { h1: 'up', h4: null }] };
+  const ser = participationSeries(s, 0.2, { bosByBar, requireBos: true, collectPairs: true });
+  assert.ok(Array.isArray(ser[2].pairs), 'pairs array attached');
+  assert.deepStrictEqual(ser[2].pairs.map((x) => x.pair), ['EUR_USD', 'GBP_USD'], 'gap-desc order');
+  assert.strictEqual(ser[2].pairs[0].leanUp, true);
+  assert.strictEqual(ser[2].pairs[0].bos, true);
+  assert.ok(Math.abs(ser[2].pairs[0].gap - 0.6) < 1e-9);
+  // earlier bar (i=1): gaps are 0.2 / 0.1 (≤ 0.2 floor) → no contributors.
+  assert.deepStrictEqual(ser[1].pairs, []);
+  // Without collectPairs there is no `pairs` key (back-compatible).
+  assert.strictEqual('pairs' in participationSeries(s, 0.2, { bosByBar, requireBos: true })[2], false);
+});
+
 test('movementSeries = 1h trailing mean of total currency velocity (Σ|ΔPP|)', () => {
   const s = {
     EUR: series(['up', 'up', 'up'], [0, 0.1, 0.3]),
