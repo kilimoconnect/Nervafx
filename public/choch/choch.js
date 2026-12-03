@@ -125,7 +125,8 @@
         var fill = s.score >= 0 ? '<span class="fill pos" style="width:' + pct + '%"></span>' : '<span class="fill neg" style="width:' + pct + '%"></span>';
         var lbl = s.label === 'strong' ? '<span class="lbl s">STR</span>' : s.label === 'weak' ? '<span class="lbl w">WK</span>' : '';
         var scCls = s.label === 'strong' ? 's' : s.label === 'weak' ? 'w' : 'n';
-        return '<div class="ccyrow"><span class="nm">' + s.ccy + lbl + '</span>' +
+        var title = s.up + ' strong / ' + s.down + ' weak' + (s.mixed ? ' · ' + s.mixed + ' mixed (H1≠M5)' : '');
+        return '<div class="ccyrow" title="' + title + '"><span class="nm">' + s.ccy + lbl + '</span>' +
           '<span class="track"><span class="mid"></span>' + fill + '</span>' +
           '<span class="sc ' + scCls + '">' + (s.score >= 0 ? '+' : '') + s.score + '</span></div>';
       }).join('');
