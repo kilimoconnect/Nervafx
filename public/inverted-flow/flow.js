@@ -575,7 +575,7 @@
     else if(S.view==='compare'){ title='Currency Strength · 8 Indices'; sub=d.meta?((d.meta.stepMode==='override'?('flat step <b>'+d.meta.step+'pp</b>'):'<b>per-currency volatility-scaled step</b> (daily, 180-day)')+' · '+d.meta.resolution+' basket snapshots · 8 currencies ranked, then every pair ranked by its strength gap'):''; }
     else if(d&&d.meta){ var m=d.meta; title=(m.label||S.instrument)+' · Inverted Flow';
       if(m.kind==='pair')sub='step <b>'+m.step+'</b> ('+m.stepPips+' pip) · <b>'+m.resolution+' closes</b> · width = received closes';
-      else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b>'+(d.daily?' · single day':' · multi-day window')+' · width = basket snapshots';
+      else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b> · continuous '+((m.lookbackDays)||45)+'-day engine (matches 8-Index Compare) · width = basket snapshots';
     }
     // the compare & participation views render their own title/coverage inside #host — keep header empty
     var ownHead=(S.view==='compare'||S.view==='participation');

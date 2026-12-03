@@ -291,6 +291,17 @@ async function calibratedIndexSteps(sb, calBaseMs) {
 // the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
 function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
 
+// The CANONICAL continuous index build: the SAME fixed COMPARE_LOOKBACK_DAYS window that the 8-Index
+// Compare / strength engine / alert use. The single-index chart loads this (not a rolling window) so
+// its Renko bricks and confirmed direction are IDENTICAL to the engine's — a Renko grid is anchored at
+// pp=0 at the baseline, so a different baseline shifts every brick level and the direction can diverge;
+// using one baseline everywhere means the chart you look at is exactly the bricks that drive setups.
+async function loadContinuousIndexBuilt(sb, asOfMs) {
+  const fromMs = asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS;
+  const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
+  return buildIndices(by, { baseMs: M15_MS });
+}
+
 // Compute the full 8-index comparison payload (panels + per-pair candle structure + H1/H4 BoS + the
 // signed gap-since-setup pair ranking) at a cutoff. Shared by the GET handler and the BoS email-alert
 // cron so both see exactly the same set. Returns { available:false, reason } or { available:true,
@@ -548,10 +559,11 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // index (single) — rolling multi-day window, like the pair charts
-    const day = await loadIndexWindow(sb, q, asOfMs);
-    if (!day.built.ok) return res.json({ ok: true, available: false, reason: day.built.reason, mode, view, instrument: inst.id });
-    const built = day.built, baselineMs = day.baselineMs, cutoffMs = day.cutoffMs;
+    // index (single) — the CANONICAL continuous build (same fixed lookback + baseline the strength
+    // engine uses), so the chart's bricks/direction are IDENTICAL to the 8-Index Compare and the alert.
+    const built = await loadContinuousIndexBuilt(sb, asOfMs);
+    if (!built.ok) return res.json({ ok: true, available: false, reason: built.reason, mode, view, instrument: inst.id });
+    const baselineMs = built.firstMs, cutoffMs = Math.min(asOfMs, built.lastMs);
     // Dynamic step: this currency's volatility-calibrated step (daily, trailing 180d), unless ?step
     // supplies a flat absolute override.
     const calS = await calibratedIndexSteps(sb, dayStart(cutoffMs));
@@ -560,16 +572,16 @@ module.exports = async function handler(req, res) {
     const r = runIndexFlow(built, inst.currency, baselineMs, cutoffMs, step);
     return res.json({
       ok: true, version: FLOW_VERSION, mode: 'close', view: 'single', instrument: inst.id, available: !!r.ok, reason: r.ok ? null : r.reason,
-      asOfUtc: iso(cutoffMs), baselineMs, baselineUtc: iso(baselineMs), sinceMs: day.sinceMs, sinceUtc: iso(day.sinceMs), daily: day.daily,
+      asOfUtc: iso(cutoffMs), baselineMs, baselineUtc: iso(baselineMs), sinceMs: baselineMs, sinceUtc: iso(baselineMs), daily: false,
       meta: {
-        kind: 'index', label: inst.label, currency: inst.currency, step, stepMode: idxOverride != null ? 'override' : 'dynamic',
+        kind: 'index', label: inst.label, currency: inst.currency, step, stepMode: idxOverride != null ? 'override' : 'dynamic', lookbackDays: COMPARE_LOOKBACK_DAYS,
         calibration: { ok: calS.ok, params: calS.params, meta: calS.meta[inst.currency] || null }, precision: 3,
         unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15',
         baselineValue: r.ok ? r.baselineValue : null, anchor: 0,
       },
       coverage: coverageForIndex(built),
       flow: r.ok ? r : null,
-      disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index on M15 basket snapshots over the loaded window (reconciles with Evolution), UNVALIDATED. Brick step ' + step + 'pp is calibrated daily from this currency\'s trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp). Width = basket snapshots. No orders.',
+      disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index on M15 basket snapshots, continuous Renko over the SAME fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback the 8-Index Compare/strength engine uses — so this chart\'s bricks and current direction match the engine exactly (reconciles with Evolution), UNVALIDATED. Brick step ' + step + 'pp is calibrated daily from this currency\'s trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp). Width = basket snapshots. No orders.',
     });
   } catch (e) {
     res.status(500).json({ ok: false, error: String((e && e.message) || e) });
