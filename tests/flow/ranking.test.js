@@ -2,13 +2,20 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, alertable } = require('../../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable } = require('../../research/flow/ranking');
 
 // A per-currency series: index-aligned ms / pp / confirmed-brick-direction arrays (what
-// computeCompareData builds from each index's continuous Renko). ms are arbitrary ascending.
+// computeCompareData builds from each index's continuous Renko). ms are 15 min apart (M15), so the
+// 1-hour improvement window spans the last 4 bars.
 function series(dirArr, ppArr, ms0) {
   const base = ms0 || 1000;
   return { ms: dirArr.map((_, i) => base + i * 900000), dir: dirArr.slice(), pp: ppArr.slice() };
+}
+// A 6-bar series that jumps to `level` pp by bar 1 and then stays FLAT → a positive gap that is NOT
+// improving (unchanged over the last hour). Lets a test isolate the BoS trigger from the improvement
+// trigger (a 2-bar series' gapDelta equals its whole gap, which would read as improving).
+function flat(dir, level) {
+  return series([dir, dir, dir, dir, dir, dir], [0, level, level, level, level, level]);
 }
 const rowFor = (rows, pair) => rows.find((r) => r.pair === pair);
 
@@ -187,24 +194,26 @@ test('alertable keeps in-direction-BoS setups regardless of candle alignment, ga
 });
 
 test('BoS against the lean direction does not alert', () => {
-  const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };
+  // flat gap → positive but NOT improving, so the BoS path is the only possible trigger.
+  const s = { EUR: flat('up', 0.25), USD: flat('down', -0.25) };
   const rows = rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: 'down' });  // down BoS, up lean
+  assert.ok(!isImproving(rowFor(rows, 'EUR_USD')), 'flat gap is not improving');
   assert.strictEqual(alertable(rows).length, 0);
 });
 
 test('combined {up,down} BoS object qualifies when the lean direction is present (legacy shape)', () => {
-  const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };
+  const s = { EUR: flat('up', 0.25), USD: flat('down', -0.25) };   // positive but flat (not improving)
   // H1-only up BoS (H4 absent) → object has up:true → alerts for the up lean.
   const upOnly = rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { up: true, down: false } });
   assert.strictEqual(alertable(upOnly).length, 1);
   assert.strictEqual(alertable(upOnly)[0].pair, 'EUR_USD');
-  // object with only down present, up lean → no alert.
+  // object with only down present, up lean, flat gap → no BoS match and not improving → no alert.
   const downOnly = rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { up: false, down: true } });
   assert.strictEqual(alertable(downOnly).length, 0);
 });
 
 test('{h1,h4} BoS: H1 is required — H1 alone or H1+H4 qualify, H4 alone does NOT', () => {
-  const s = { EUR: series(['up', 'up'], [0, 0.5]), USD: series(['down', 'down'], [0, -0.5]) };  // lean up
+  const s = { EUR: flat('up', 0.25), USD: flat('down', -0.25) };   // lean up, positive but flat (not improving)
   const h1Only = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: null } }));
   assert.strictEqual(h1Only.length, 1);
   assert.deepStrictEqual(h1Only[0].sources, ['H1']);
@@ -358,4 +367,84 @@ test('a pair is alertable on any POSITIVE gap with a BoS; a non-positive gap nev
   const rSmall = rankedSetups(small, { EUR_USD: 'up' }, { EUR_USD: { up: true, down: false } });
   assert.ok(Math.abs(rowFor(rSmall, 'EUR_USD').gap - 0.18) < 1e-9);
   assert.strictEqual(alertable(rSmall).length, 1, 'small positive gap alerts');
+});
+
+// ===================== improvement / deterioration (gap momentum) =====================
+
+test('gapDelta = the gap change over the trailing hour (improving when it widens)', () => {
+  // 6 M15 bars: the gap climbs late. "1h ago" = 4 bars back (index 1).
+  const s = {
+    EUR: series(['up', 'up', 'up', 'up', 'up', 'up'], [0, 0.1, 0.2, 0.3, 0.4, 0.9]),
+    USD: series(['down', 'down', 'down', 'down', 'down', 'down'], [0, -0.1, -0.2, -0.3, -0.4, -0.9]),
+  };
+  const r = rowFor(rankedSetups(s, {}, {}), 'EUR_USD');
+  assert.ok(Math.abs(r.gap - 1.8) < 1e-9, 'gap now = 0.9 + 0.9');          // (0.9) − (−0.9)
+  // gap 1h ago (bar 1) = 0.1 + 0.1 = 0.2 → delta = 1.8 − 0.2 = 1.6
+  assert.ok(Math.abs(r.gapDelta - 1.6) < 1e-9, 'gapDelta = gap_now − gap_1h_ago');
+});
+
+test('a young setup (< 1h old) reports its whole gain as gapDelta (clamped to setup start)', () => {
+  // only 2 bars → the "1h ago" lookback clamps to the setup start, so momentum = the whole gap.
+  const s = { EUR: series(['up', 'up'], [0, 0.3]), USD: series(['down', 'down'], [0, -0.3]) };
+  const r = rowFor(rankedSetups(s, {}, {}), 'EUR_USD');
+  assert.ok(Math.abs(r.gap - 0.6) < 1e-9);
+  assert.ok(Math.abs(r.gapDelta - 0.6) < 1e-9, 'gapDelta clamps to start for a young setup');
+});
+
+test('a deteriorating setup (gap narrowing over the last hour) is not improving', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up', 'up', 'up', 'up'], [0, 0.5, 0.5, 0.4, 0.3, 0.2]),
+    USD: series(['down', 'down', 'down', 'down', 'down', 'down'], [0, -0.5, -0.5, -0.4, -0.3, -0.2]),
+  };
+  const rows = rankedSetups(s, {}, {});
+  const r = rowFor(rows, 'EUR_USD');
+  assert.ok(r.gap > 0, 'still ahead overall');
+  // gap now = 0.4; gap 1h ago (bar 1) = 1.0 → delta = −0.6
+  assert.ok(Math.abs(r.gapDelta + 0.6) < 1e-9, 'gap narrowing → negative delta');
+  assert.strictEqual(isImproving(r), false);
+  assert.strictEqual(alertable(rows).length, 0, 'deteriorating + no BoS → no alert');
+});
+
+test('improvement alone triggers an alert — no BoS required', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up', 'up', 'up', 'up'], [0, 0.1, 0.2, 0.3, 0.4, 0.9]),
+    USD: series(['down', 'down', 'down', 'down', 'down', 'down'], [0, -0.1, -0.2, -0.3, -0.4, -0.9]),
+  };
+  const al = alertable(rankedSetups(s, {}, {}));   // no bos map at all
+  assert.strictEqual(al.length, 1);
+  assert.strictEqual(al[0].pair, 'EUR_USD');
+  assert.strictEqual(al[0].improving, true);
+  assert.strictEqual(al[0].hasBos, false);
+  assert.deepStrictEqual(al[0].sources, [], 'no BoS badge when only improvement fired');
+  assert.ok(al[0].gapDelta > 0.15, 'gapDelta carried through for the email');
+});
+
+test('a positive but flat gap with no BoS does not alert (needs a BoS or improvement)', () => {
+  const s = { EUR: flat('up', 0.25), USD: flat('down', -0.25) };
+  const rows = rankedSetups(s, {}, {});
+  const r = rowFor(rows, 'EUR_USD');
+  assert.ok(r.gap > 0 && r.gapDelta < 0.15, 'ahead but not improving');
+  assert.strictEqual(alertable(rows).length, 0);
+});
+
+test('a setup with both a BoS and improvement reports both triggers in one row', () => {
+  const s = {
+    EUR: series(['up', 'up', 'up', 'up', 'up', 'up'], [0, 0.1, 0.2, 0.3, 0.4, 0.9]),
+    USD: series(['down', 'down', 'down', 'down', 'down', 'down'], [0, -0.1, -0.2, -0.3, -0.4, -0.9]),
+  };
+  const al = alertable(rankedSetups(s, { EUR_USD: 'up' }, { EUR_USD: { h1: 'up', h4: 'up' } }));
+  assert.strictEqual(al.length, 1, 'still one row');
+  assert.deepStrictEqual(al[0].sources, ['H1', 'H4']);
+  assert.strictEqual(al[0].improving, true);
+  assert.strictEqual(al[0].hasBos, true);
+});
+
+test('isImproving respects the pp threshold (default 0.15, ≥) and a custom minimum', () => {
+  assert.strictEqual(isImproving({ gapDelta: 0.2 }), true);
+  assert.strictEqual(isImproving({ gapDelta: 0.15 }), true);        // boundary is inclusive
+  assert.strictEqual(isImproving({ gapDelta: 0.1499 }), false);
+  assert.strictEqual(isImproving({ gapDelta: -0.3 }), false);
+  assert.strictEqual(isImproving({ gapDelta: null }), false);
+  assert.strictEqual(isImproving(null), false);
+  assert.strictEqual(isImproving({ gapDelta: 0.05 }, 0.04), true);  // custom minimum
 });

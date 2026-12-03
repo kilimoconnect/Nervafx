@@ -5,10 +5,11 @@
  *
  * Shared by api/cron-bos-alerts.js (standalone endpoint, for dry runs) and the scheduled pipeline
  * (src/updater.js, run by the GitHub Action every ~15 min — fires on the trigger that already runs,
- * no separate schedule or secret). Emails the BoS set (same ⚡ badge set as the page) to the
- * admin-managed recipients. A send is TRIGGERED when at least one pair+direction newly qualifies for
- * the EAT day (deduped so an unchanged list is not re-emailed every tick), and the email then lists
- * the FULL current BoS set — so a pair that is still qualifying from an earlier alert rides
+ * no separate schedule or secret). Emails the qualifying set (same badge set as the page — a pair
+ * qualifies on a trend-direction BoS and/or on IMPROVEMENT, its gap widening ≥0.15 pp over the last
+ * hour) to the admin-managed recipients. A send is TRIGGERED when at least one pair+direction newly
+ * qualifies for the EAT day (deduped so an unchanged list is not re-emailed every tick), and the email
+ * then lists the FULL current set — so a pair that is still qualifying from an earlier alert rides
  * along whenever a new pair joins it.
  *
  * Research/notification only — no orders, no buy/sell signal, no profitability claim.
@@ -62,7 +63,7 @@ async function runBosAlerts(sb, opts = {}) {
   // follows the CONFIRMED Renko direction, so a sub-reversal pullback no longer drops a pair from the
   // alert — only a real reversal (a new confirmed brick that flips a currency) does.
   const candidates = alertable(cd.pairRowsGated || cd.pairRows);
-  if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no BoS pairs' });
+  if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no qualifying pairs' });
 
   // 2) De-dup against what already fired today (EAT): one alert per pair+direction per EAT day.
   const eatDate = eatDateStr(cd.cutoffMs);

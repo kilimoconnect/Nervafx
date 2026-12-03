@@ -26,6 +26,15 @@ const { PAIRS } = require('../comparison/config');
 // this many pp since the setup began. Keeps the table and the alert focused on movers.
 const GAP_MIN_PP = 0.2;
 
+// IMPROVEMENT / DETERIORATION — the gap's own recent momentum. `gapDelta` = how much the signed gap
+// has WIDENED over the trailing IMPROVE_WINDOW_MS (default 1h). Because the gap is a per-snapshot
+// value, its change over a window equals the change in the (green − red) spread over that window, so
+// it is independent of when the setup began. Positive = the lean is GAINING ground (improving);
+// negative = LOSING ground (deteriorating). A setup alerts on improvement when gapDelta reaches
+// IMPROVE_ALERT_MIN_PP, so a fast-widening setup is flagged even before a BoS confirms.
+const IMPROVE_WINDOW_MS = 60 * 60 * 1000;   // 1h trailing window for the momentum measure
+const IMPROVE_ALERT_MIN_PP = 0.15;          // gap must widen ≥ this over the window to trigger on improvement
+
 // Build a per-observation CONFIRMED-direction array aligned to `observations` from the Renko `events`.
 // dir[i] = direction of the last brick confirmed at or before observations[i].ms ('up'|'down'|null).
 // A confirming observation carries its own new direction from that index onward (no look-ahead).
@@ -58,8 +67,9 @@ function dirSeries(observations, events) {
 //        qualifies if BOTH currencies' forming brick is the SAME colour as their closed brick — the
 //        green (bought) currency must still be forming UP and the red (sold) currency still forming
 //        DOWN. This drops setups where a currency has already started pulling back. Omitted = no gate.
-// Returns rows [{ pair, strong, weak, leanUp, dir, gap, setupStartMs, struct, bos }] for pairs with an
-// ACTIVE setup at the cutoff (last index), sorted by gap desc then pair name (deterministic).
+// Returns rows [{ pair, strong, weak, leanUp, dir, gap, gapDelta, setupStartMs, struct, bos }] for
+// pairs with an ACTIVE setup at the cutoff (last index), sorted by gap desc then pair name
+// (deterministic). gapDelta = the gap's change over the trailing IMPROVE_WINDOW_MS (improving if > 0).
 function rankedSetups(series, structures, bos, formingDirs) {
   structures = structures || {};
   bos = bos || {};
@@ -94,9 +104,22 @@ function rankedSetups(series, structures, bos, formingDirs) {
     }
     const gs = series[green], rs = series[red];
     const gap = (gs.pp[last] - gs.pp[startIdx]) - (rs.pp[last] - rs.pp[startIdx]);
+    // Momentum: compare the gap now with the gap ~IMPROVE_WINDOW_MS ago (clamped to the setup start, so
+    // a young setup's momentum is its whole gain so far). ms-based lookback so weekend/session gaps
+    // don't distort the "last hour".
+    const msArr = gs.ms || sb.ms;
+    let earlierIdx = last;
+    if (msArr && msArr.length) {
+      const target = msArr[last] - IMPROVE_WINDOW_MS;
+      while (earlierIdx > startIdx && msArr[earlierIdx - 1] >= target) earlierIdx--;
+    } else {
+      earlierIdx = Math.max(startIdx, last - 4);
+    }
+    const gapEarlier = (gs.pp[earlierIdx] - gs.pp[startIdx]) - (rs.pp[earlierIdx] - rs.pp[startIdx]);
+    const gapDelta = gap - gapEarlier;
     rows.push({
       pair, strong: green, weak: red, leanUp: baseUp, dir: lean,
-      gap, setupStartMs: sb.ms[startIdx],
+      gap, gapDelta, setupStartMs: sb.ms[startIdx],
       struct: structures[pair] || null, bos: bos[pair] || null,
     });
   });
@@ -239,14 +262,27 @@ function hasBos(r) {
   return bosSources(r).length > 0;
 }
 
-// The alert trigger set: active-setup pairs with a POSITIVE gap (the lean is ahead since the setup
-// formed) that have a trend-direction BoS. No minimum-gap floor and no candle-structure alignment —
-// negative-gap setups are excluded. ONE row per pair even when both timeframes fire; `sources` names
-// them. Returns [{ pair, direction, strong, weak, gap, sources }] in gap-desc order.
-function alertable(rows) {
-  return (rows || [])
-    .filter((r) => r.gap > 0 && hasBos(r))
-    .map((r) => ({ pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap, sources: bosSources(r) }));
+// A setup is IMPROVING when its gap has widened by at least `minPp` over the momentum window — the
+// lean is actively gaining ground (vs merely being ahead). `minPp` defaults to IMPROVE_ALERT_MIN_PP.
+function isImproving(r, minPp) {
+  const m = (minPp == null) ? IMPROVE_ALERT_MIN_PP : minPp;
+  return !!r && r.gapDelta != null && r.gapDelta >= m;
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, alertable, GAP_MIN_PP };
+// The alert trigger set: active-setup pairs with a POSITIVE gap (the lean is ahead since the setup
+// formed) that EITHER have a trend-direction BoS OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_PP
+// over the window). No minimum-gap floor and no candle-structure alignment — negative-gap setups are
+// excluded. ONE row per pair even when both timeframes fire; `sources` names the BoS timeframes and
+// `improving`/`gapDelta` name the momentum trigger. Returns [{ pair, direction, strong, weak, gap,
+// gapDelta, sources, improving, hasBos }] in gap-desc order.
+function alertable(rows) {
+  return (rows || [])
+    .filter((r) => r.gap > 0 && (hasBos(r) || isImproving(r)))
+    .map((r) => ({
+      pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
+      gapDelta: (r.gapDelta != null ? r.gapDelta : null),
+      sources: bosSources(r), improving: isImproving(r), hasBos: hasBos(r),
+    }));
+}
+
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, GAP_MIN_PP, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_PP };

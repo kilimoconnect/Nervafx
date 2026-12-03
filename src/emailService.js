@@ -1489,12 +1489,19 @@ function bosAlertEmail(data) {
     const arrow = up ? '▲' : '▼';
     const disp = String(p.pair).replace('_', '/');
     const g = (p.gap != null && isFinite(p.gap)) ? (p.gap >= 0 ? '+' : '') + Number(p.gap).toFixed(3) + 'pp' : '';
-    const src = (Array.isArray(p.sources) && p.sources.length) ? p.sources.join('+') + ' BoS' : 'BoS';
+    const dv = (p.gapDelta != null && isFinite(p.gapDelta)) ? Number(p.gapDelta) : null;
+    // A pair qualifies on a trend-direction BoS and/or on IMPROVEMENT (gap widening over the last hour).
+    // Show a badge for each trigger that fired — no BoS, no BoS badge; not improving, no improving badge.
+    const bosTag = (Array.isArray(p.sources) && p.sources.length)
+      ? `<span style="color:${color};font-size:11px;font-weight:700;margin-left:8px">⚡ ${p.sources.join('+')} BoS</span>` : '';
+    const impTag = p.improving
+      ? `<span style="color:#16a34a;font-size:11px;font-weight:700;margin-left:8px">↑ improving${dv != null ? ' +' + dv.toFixed(3) + 'pp/1h' : ''}</span>` : '';
     return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
       <span style="color:${color};font-weight:800;font-size:15px">${arrow} ${disp}</span>
-      <span style="color:${color};font-size:11px;font-weight:700;margin-left:8px">⚡ ${src}</span>
+      ${bosTag}${impTag}
       <span style="color:#94a3b8;font-size:12px;margin-left:10px">${p.strong || ''} buy ▸ ${p.weak || ''} sell</span>
       ${g ? `<span style="color:#64748b;font-size:11px;margin-left:10px">gap since setup ${g}</span>` : ''}
+      ${dv != null ? `<span style="color:#64748b;font-size:11px;margin-left:10px">· 1h Δ ${(dv >= 0 ? '+' : '') + dv.toFixed(3)}pp</span>` : ''}
     </div>`;
   }).join('');
 
@@ -1504,16 +1511,16 @@ function bosAlertEmail(data) {
   // Unique time stamp per send so Gmail never folds two alerts into one thread.
   const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
   const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
-  const subject = `⚡ ${n} Inverted Flow BoS alert${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
+  const subject = `⚡ ${n} Inverted Flow setup alert${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
 
   return {
     subject,
     html: baseLayout(`
-      <h2>Break of Structure — setup pairs</h2>
-      <p class="sub">${_fmtEat(data.asOfUtc)} · H1 (optionally with H4) BoS in the trend direction · positive gap</p>
+      <h2>Inverted Flow — setup pairs</h2>
+      <p class="sub">${_fmtEat(data.asOfUtc)} · positive gap · trend-direction BoS and/or improving (gap widening)</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one), the signed gap the lean has gained since it formed is positive, and a break of structure fired in that direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (the latest H4 bar, aggregated from H1, broke its prior-2-bar range). H1 is required — an H4 break on its own does not qualify. The badge on each pair names which timeframe(s) fired; a pair with both still counts as one alert. "Gap since setup" is that signed pp gain. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one) and the signed gap the lean has gained since it formed is positive. A pair is flagged when EITHER a break of structure fired in that direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (the latest H4 bar, aggregated from H1, broke its prior-2-bar range; H1 is required — an H4 break on its own does not qualify), OR the setup is improving — its gap widened by at least 0.15 pp over the last hour, i.e. the lean is actively gaining ground. The badges on each pair name which trigger(s) fired; a pair can show both and still counts as one alert. "Gap since setup" is the signed pp gain; "1h Δ" is the change in that gap over the last hour (positive = improving, negative = deteriorating). Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }

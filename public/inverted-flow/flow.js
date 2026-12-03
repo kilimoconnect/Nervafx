@@ -7,6 +7,9 @@
   var PAIRS = ['AUD_CAD','AUD_CHF','AUD_JPY','AUD_NZD','AUD_USD','CAD_CHF','CAD_JPY','CHF_JPY','EUR_AUD','EUR_CAD','EUR_CHF','EUR_GBP','EUR_JPY','EUR_NZD','EUR_USD','GBP_AUD','GBP_CAD','GBP_CHF','GBP_JPY','GBP_NZD','GBP_USD','NZD_CAD','NZD_CHF','NZD_JPY','NZD_USD','USD_CAD','USD_CHF','USD_JPY'];
   var CCYS = ['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD'];
   var JPY = { EUR_JPY:1,GBP_JPY:1,AUD_JPY:1,NZD_JPY:1,CAD_JPY:1,CHF_JPY:1,USD_JPY:1 };
+  // A setup is "improving" (gets the ↑ badge + triggers the alert) when its gap widened at least this
+  // many pp over the last hour. Mirrors IMPROVE_ALERT_MIN_PP in research/flow/ranking.js.
+  var IMPROVE_MIN = 0.15;
   function pipOf(p){ return JPY[p] ? 0.01 : 0.0001; }
   function precOf(p){ return JPY[p] ? 3 : 5; }
 
@@ -524,18 +527,26 @@
     if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with a negative gap hidden</b> — the lean has lost ground since the setup formed.');
     var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
-      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="7" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
+      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing)">1h&nbsp;Δ&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
+    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
     shown.forEach(function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
       var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
       // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
       if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required (latest H1 close broke its prior-2 range); H4 (latest H4 close, aggregated from H1, broke its prior-2 range) only rides along with H1 — never H4 alone. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // Momentum (1h gap change): improving if the gap widened ≥ IMPROVE_MIN over the last hour. An
+      // improving setup gets its own badge; deterioration shows in the column only (no badge).
+      var d=(r.gapDelta==null)?null:Number(r.gapDelta);
+      var improving=(d!=null&&d>=IMPROVE_MIN);
+      var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d.toFixed(3)+' pp over the last hour (lean gaining ground). Triggers an email alert.">↑ improving +'+d.toFixed(3)+'</span>'):'';
+      var momCls=(d==null)?'flat':(d>0?'up':(d<0?'dn':'flat'));
+      var momStr=(d==null)?'—':((d>0?'▲ +':(d<0?'▼ ':'~ '))+d.toFixed(3));
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+'</td>'
+        +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+impBadge+'</td>'
         +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
         +'<td class="num" style="color:'+gcol+';font-weight:700">'+gstr+'</td>'
+        +'<td class="num mom '+momCls+'">'+momStr+'</td>'
         +'<td class="lean '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'▲ up':'▼ down')+'</td>'
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(Math.abs(r.gap)/maxG*100))+'%;background:'+gcol+'"></span></td></tr>';
     });
