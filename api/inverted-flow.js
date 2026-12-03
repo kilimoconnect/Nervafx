@@ -306,20 +306,11 @@ async function computeCompareData(sb, q, asOfMs) {
     r.lastPp = io.observations[io.observations.length - 1].value;
     r.bosDir = bosDirIndex(io.observations);
     const dir = dirSeries(io.observations, r.events);
-    // per-bar FORMING direction: the current value vs the last confirmed close at that bar — above the
-    // close level → forming up (green), below → forming down (red), exactly at it → the just-closed
-    // direction. Parallels dirSeries, tracking the last confirmed close UNIT instead of the direction.
-    const closeU = new Array(io.observations.length).fill(0);
-    { let ei = 0, cu = 0;
-      for (let i = 0; i < io.observations.length; i++) {
-        const t = io.observations[i].ms;
-        while (ei < r.events.length && r.events[ei].ms <= t) { const lv = r.events[ei].levels; if (lv && lv.length) cu = lv[lv.length - 1].closeUnit; ei++; }
-        closeU[i] = cu;
-      } }
-    const formDir = io.observations.map((o, i) => {
-      const vu = o.value / step, eps = 1e-6;
-      return vu > closeU[i] + eps ? 'up' : vu < closeU[i] - eps ? 'down' : (dir[i] || null);
-    });
+    // FORMING direction follows the CONFIRMED Renko direction. A pullback that has not reached the
+    // 2-step reversal does NOT flip it — the forming brick stays the trend colour until a real reversal
+    // confirms (which is itself a new confirmed brick). So a sub-reversal wobble no longer drops a setup
+    // from the 8-Index Compare list, the participation gate, or the email alert.
+    const formDir = dir.slice();
     series[ccy] = {
       ms: io.observations.map((o) => o.ms),
       pp: io.observations.map((o) => o.value),
@@ -334,18 +325,19 @@ async function computeCompareData(sb, q, asOfMs) {
   });
   // currency cards ranked by index value at the cutoff (partial moves count).
   const ranking = panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
-  // Each currency's CURRENT forming-brick direction = the last bar of its per-bar forming series. A pair
-  // only qualifies when both currencies' forming brick is the same colour as their closed brick.
+  // Each currency's CURRENT forming direction = the last bar of its per-bar forming series, which now
+  // follows the CONFIRMED Renko direction (a sub-reversal pullback does not flip it). So a setup stays
+  // qualified while the two currencies' confirmed bricks oppose, until one currency's brick actually
+  // reverses (a new confirmed brick) — no longer dropped on an intra-brick wobble.
   const formingDirs = {};
   CURRENCIES.forEach((ccy) => {
     const s = series[ccy];
     formingDirs[ccy] = (s && s.formDir && s.formDir.length) ? s.formDir[s.formDir.length - 1] : null;
   });
   // pairs ranked by the signed gap since each active opposing-currency setup began. Two sets:
-  //   pairRows       — the raw opposing-currency setups (closed-brick direction only). Used by the
-  //                    Participation breadth metric, whose series is computed the same (ungated) way.
-  //   pairRowsGated  — only setups where each currency's forming brick matches its closed brick (no
-  //                    currency pulling back). This is the 8-Index Compare list and the alert set.
+  //   pairRows       — the raw opposing-currency setups. Used by the Participation breadth metric.
+  //   pairRowsGated  — the 8-Index Compare list and the alert set. With forming = confirmed direction
+  //                    this matches the opposing-brick setups until a real reversal confirms.
   const pairRows = rankedSetups(series, structures, bos);
   const pairRowsGated = rankedSetups(series, structures, bos, formingDirs);
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
@@ -435,7 +427,7 @@ module.exports = async function handler(req, res) {
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
         meta: { kind: 'index', step: cd.step, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell) AND each currency\'s FORMING brick is the same colour as its closed brick (neither currency has started pulling back). Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range) and/or the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range), and the badge names which fired (H1, H4, or both). Each panel keeps its own activity axis. No orders.',
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range) and/or the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range), and the badge names which fired (H1, H4, or both). Each panel keeps its own activity axis. No orders.',
       });
     }
 
@@ -453,8 +445,8 @@ module.exports = async function handler(req, res) {
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
       const bosByBar = {};
       PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs); });
-      // requireForming: a pair counts at a bar only when both currencies' forming brick matches their
-      // closed brick — the SAME qualification concept the 8-Index Compare list uses.
+      // requireForming: a pair counts at a bar only when both currencies' forming direction (= confirmed
+      // Renko direction) opposes — the SAME qualification concept the 8-Index Compare list uses.
       const full = participationSeries(cd.series, 0, { bosByBar, bosBoost: BOS_BOOST, requireForming: true });
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
@@ -482,7 +474,7 @@ module.exports = async function handler(req, res) {
         line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
         meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, bosBoost: BOS_BOOST, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE (the same positive-gap setups the 8-Index Compare ranks; negative-gap setups excluded); a pair in break-of-structure (15M or H1) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE (the same positive-gap setups the 8-Index Compare ranks; negative-gap setups excluded); a pair in break-of-structure (H1 or H4) in its setup direction is weighted ×' + BOS_BOOST + '. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 

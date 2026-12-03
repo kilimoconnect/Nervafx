@@ -58,8 +58,9 @@ async function runBosAlerts(sb, opts = {}) {
   const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
   if (!cd.available) return finish({ ok: true, available: false, reason: cd.reason });
   const asOfUtc = iso(cd.cutoffMs);
-  // Use the forming-gated set (same rows the 8-Index Compare list shows): each currency's forming brick
-  // must match its closed brick, so a pair that has started pulling back does not alert.
+  // Use the forming-gated set (same rows the 8-Index Compare list shows). The forming direction now
+  // follows the CONFIRMED Renko direction, so a sub-reversal pullback no longer drops a pair from the
+  // alert — only a real reversal (a new confirmed brick that flips a currency) does.
   const candidates = alertable(cd.pairRowsGated || cd.pairRows);
   if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no BoS pairs' });
 

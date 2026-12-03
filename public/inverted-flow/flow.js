@@ -224,9 +224,13 @@
     if(S.chartType==='candles'){ renderCandleMode(d,meta,prec,built); return; }
     if(!flow||!flow.ok){ destroyLW(); host.innerHTML='<div class="banner warn">'+esc((d.reason||(flow&&flow.reason)||'No data for this configuration'))+'</div>'; return; }
     var candles=[],vols=[],markers=[],byTime={},lastT=-Infinity;
-    function pushCandle(o,c,hi,lo,ms,act,forming,ev){
+    function pushCandle(o,c,hi,lo,ms,act,forming,ev,colDir){
       var t=Math.floor(ms/1000); if(t<=lastT)t=lastT+1; lastT=t;
-      candles.push({time:t,open:o,high:Math.max(hi,o,c),low:Math.min(lo,o,c),close:c});
+      var pt={time:t,open:o,high:Math.max(hi,o,c),low:Math.min(lo,o,c),close:c};
+      // colDir forces the brick colour (up=green, down=red) regardless of close-vs-open. Used for the
+      // FORMING brick so it keeps the confirmed Renko direction's colour until a real reversal confirms.
+      if(colDir){var up=colDir==='up';pt.color=up?'#16c784':'#f6465d';pt.borderColor=pt.color;pt.wickColor=up?'rgba(22,199,132,.95)':'rgba(246,70,93,.95)';}
+      candles.push(pt);
       vols.push({time:t,value:act,color:forming?'rgba(148,163,184,.5)':(c>=o?'rgba(22,199,132,.55)':'rgba(246,70,93,.55)')});
       byTime[t]={o:o,c:c,hi:hi,lo:lo,act:act,forming:forming,ev:ev};
     }
@@ -236,7 +240,7 @@
       pushCandle(o,c,ev.obsHigh,ev.obsLow,ev.ms,ev.activity,false,ev);
       if(rev&&S.showReversals){var t=candles[candles.length-1].time;markers.push({time:t,position:rev.dir==='up'?'belowBar':'aboveBar',color:rev.dir==='up'?'#16c784':'#f6465d',shape:rev.dir==='up'?'arrowUp':'arrowDown',text:(rev.dir==='up'?'Upward':'Downward')+' reversal · '+fmtVal(rev.close,meta)});}
     });
-    if(flow.forming){var f=flow.forming;pushCandle(f.startValue,f.latest.value,f.obsHigh,f.obsLow,f.latest.ms,f.activity,true,null);}
+    if(flow.forming){var f=flow.forming;pushCandle(f.startValue,f.latest.value,f.obsHigh,f.obsLow,f.latest.ms,f.activity,true,null,f.dir);}
     if(LW.line)LW.line.setData([]);   // leaving the index line view → clear it
     LW.byTime=byTime;
     LW.candle.applyOptions({priceFormat:{type:'price',precision:prec,minMove:Math.pow(10,-prec)}});
@@ -547,7 +551,11 @@
     L.spans.forEach(function(sp){
       if(sp.type==='event'){var x0=xAt(sp.a0),w=Math.max(0.5,xAt(sp.a1)-x0);
         sp.ev.levels.forEach(function(l){var yo=yAt(l.open),yc=yAt(l.close),up=l.dir==='up';svg.appendChild(el('rect',{x:x0,y:Math.min(yo,yc),width:w,height:Math.max(1,Math.abs(yo-yc)),fill:up?'var(--flow-up)':'var(--flow-dn)','fill-opacity':.8}));});
-      } else {var fx0=xAt(sp.a0),fw=Math.max(0.5,xAt(sp.a1)-fx0),yhi=yAt(sp.f.obsHigh),ylo=yAt(sp.f.obsLow);svg.appendChild(el('rect',{x:fx0,y:Math.min(yhi,ylo),width:fw,height:Math.max(1,Math.abs(yhi-ylo)),fill:'var(--flow-axis)','fill-opacity':.14,'stroke-dasharray':'3 2',stroke:'var(--flow-axis)','stroke-opacity':.7}));}
+      } else {var fx0=xAt(sp.a0),fw=Math.max(0.5,xAt(sp.a1)-fx0),yhi=yAt(sp.f.obsHigh),ylo=yAt(sp.f.obsLow);
+        // forming brick: fill with the CONFIRMED Renko direction's colour (stays green while trend up until
+        // a real reversal), dashed outline marks it still unconfirmed.
+        var fcol=sp.f.dir==='up'?'var(--flow-up)':sp.f.dir==='down'?'var(--flow-dn)':'var(--flow-axis)';
+        svg.appendChild(el('rect',{x:fx0,y:Math.min(yhi,ylo),width:fw,height:Math.max(1,Math.abs(yhi-ylo)),fill:fcol,'fill-opacity':.18,'stroke-dasharray':'3 2',stroke:fcol,'stroke-opacity':.8}));}
     });
     // continuous trace
     var pts=[], cum=0;
