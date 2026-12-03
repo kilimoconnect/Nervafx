@@ -11,7 +11,6 @@
     "api/cron-backtest-sync.js":  { "maxDuration": 300 },
     "api/backfill-m5.js":         { "maxDuration": 300 },
     "api/inverted-flow.js":       { "maxDuration": 120 },
-    "api/choch.js":               { "maxDuration": 120 },
     "api/cron-bos-alerts.js":     { "maxDuration": 120 },
     "api/bos-recipients.js":      { "maxDuration": 10 }
   },
@@ -22,7 +21,6 @@
     { "source": "/workspace", "destination": "/inverted-flow.html" },
     { "source": "/inverted-flow", "destination": "/inverted-flow.html" },
     { "source": "/flow", "destination": "/inverted-flow.html" },
-    { "source": "/choch", "destination": "/choch.html" },
     { "source": "/login",  "destination": "/login.html"   },
     { "source": "/setup",  "destination": "/setup.html"   },
     { "source": "/profile","destination": "/profile.html" },
