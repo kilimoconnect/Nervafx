@@ -631,7 +631,10 @@
     document.getElementById('resCtl').style.display = (S.view==='single'&&S.kind==='pair')?'inline-flex':'none';
     document.getElementById('chartSeg').style.display = (S.view==='single')?'inline-flex':'none';
     document.getElementById('tfSel').style.display = (S.view==='single'&&S.chartType==='candles')?'inline-block':'none';
-    document.getElementById('stepIn').parentElement.style.display = (S.view==='sim'||S.view==='participation'||(S.view==='single'&&S.chartType==='candles'))?'none':'inline-flex';
+    // Step box only for a single PAIR Renko (a real user-set absolute step). Index steps (single index
+    // and the 8-Index Compare) are now auto-calibrated per currency from trailing volatility, so there
+    // is nothing to set here — the per-currency step is shown on the cards / in the subtitle instead.
+    document.getElementById('stepIn').parentElement.style.display = (S.view==='single'&&S.chartType!=='candles'&&S.kind==='pair')?'inline-flex':'none';
     if(S.view==='compare'){ destroyLW(); destroyPLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='participation'){ destroyLW(); renderParticipation(); document.getElementById('replaybar').style.display='none'; }
     else { destroyPLW(); renderSingle(); renderReplay(); }
