@@ -12,34 +12,50 @@
  * bricks point OPPOSITE ways; the lean favours the green currency over the red. A setup begins at the
  * first synchronized observation where that lean became active and holds (across midnight/weekends)
  * until the currencies stop opposing or the lean flips directly. Pairs are ranked by the SIGNED GAP
- * since the setup began:
+ * since the setup began — the relative LOG return of the two continuous currency indices:
  *
- *     Gap = (green_now − green_at_setup_start) − (red_now − red_at_setup_start)   [percentage points]
+ *     Gap = 10000 × [ ln(G_now / G_start) − ln(R_now / R_start) ]            [log basis points]
  *
- * A positive gap = the lean has gained ground since it formed; negative = it has lost ground. Gap sign
- * and size affect ranking only. No orders, no signal — relative-movement research only.
+ * G = the continuous index level of the currency whose confirmed Renko is UP (bought); R = the one
+ * whose Renko is DOWN (sold); both legs use the SAME setup-start and current snapshots. The gap starts
+ * at 0; positive = the bought currency has outperformed the sold one since setup start. Using the LOG
+ * RATIO of index LEVELS makes the gap invariant to each index's scale and to the display baseline — a
+ * daily chart reset cannot move it. (Each currency's pp series is 100·(level/baseline − 1) against ONE
+ * window baseline, so 1 + pp/100 = level/baseline and the baseline cancels in the ratio: the gap is
+ * computed directly from pp without needing the raw levels.) Gap sign and size affect ranking only.
+ * No orders, no signal — relative-movement research only.
  */
 
 const { PAIRS } = require('../comparison/config');
 
+// --- Gap, in LOG BASIS POINTS. The signed relative log return of the two index legs since setup start.
+// Computed from each currency's single-baseline pp series: ln(level_to/level_from) = ln(1+pp_to/100) −
+// ln(1+pp_from/100) (the common baseline cancels). gBps(green_pp, red_pp, from, to).
+const BPS = 10000;
+function gapBps(gPp, rPp, from, to) {
+  const gLn = Math.log(1 + gPp[to] / 100) - Math.log(1 + gPp[from] / 100);
+  const rLn = Math.log(1 + rPp[to] / 100) - Math.log(1 + rPp[from] / 100);
+  return BPS * (gLn - rLn);
+}
+
 // A pair is only listed / alertable once its setup has gained real ground: signed gap strictly above
-// this many pp since the setup began. Keeps the table and the alert focused on movers.
-const GAP_MIN_PP = 0.2;
+// this many LOG BPS since the setup began. Keeps the table and the alert focused on movers.
+const GAP_MIN_BPS = 20;
 
 // Minimum gap for a setup to be SHOWN in the ranking and to be ELIGIBLE to alert: the gap since the
-// setup formed must exceed this many pp. Excludes freshly-formed setups whose gap is still ~0 (the
+// setup formed must exceed this many LOG BPS. Excludes freshly-formed setups whose gap is still ~0 (the
 // lean has not gained any ground yet) as well as negative-gap setups — so a brand-new opposing brick
 // with a BoS but no gained ground does not fire. Both the 8-Index Compare list and the alert use it.
-const GAP_FLOOR_PP = 0.001;
+const GAP_FLOOR_BPS = 0.1;
 
 // IMPROVEMENT / DETERIORATION — the gap's own recent momentum. `gapDelta` = how much the signed gap
-// has WIDENED over the trailing IMPROVE_WINDOW_MS (default 1h). Because the gap is a per-snapshot
-// value, its change over a window equals the change in the (green − red) spread over that window, so
-// it is independent of when the setup began. Positive = the lean is GAINING ground (improving);
-// negative = LOSING ground (deteriorating). A setup alerts on improvement when gapDelta reaches
-// IMPROVE_ALERT_MIN_PP, so a fast-widening setup is flagged even before a BoS confirms.
+// has WIDENED over the trailing IMPROVE_WINDOW_MS (default 1h), in LOG BPS. Because the gap is a
+// per-snapshot value, its change over a window equals the change in the relative log return over that
+// window, so it is independent of when the setup began. Positive = the lean is GAINING ground
+// (improving); negative = LOSING ground (deteriorating). A setup alerts on improvement when gapDelta
+// reaches IMPROVE_ALERT_MIN_BPS, so a fast-widening setup is flagged even before a BoS confirms.
 const IMPROVE_WINDOW_MS = 60 * 60 * 1000;   // 1h trailing window for the momentum measure
-const IMPROVE_ALERT_MIN_PP = 0.15;          // gap must widen ≥ this over the window to trigger on improvement
+const IMPROVE_ALERT_MIN_BPS = 15;           // gap must widen ≥ this many log bps over the window to trigger
 
 // Build a per-observation CONFIRMED-direction array aligned to `observations` from the Renko `events`.
 // dir[i] = direction of the last brick confirmed at or before observations[i].ms ('up'|'down'|null).
@@ -109,7 +125,7 @@ function rankedSetups(series, structures, bos, formingDirs) {
       if (formingDirs[green] !== 'up' || formingDirs[red] !== 'down') return;
     }
     const gs = series[green], rs = series[red];
-    const gap = (gs.pp[last] - gs.pp[startIdx]) - (rs.pp[last] - rs.pp[startIdx]);
+    const gap = gapBps(gs.pp, rs.pp, startIdx, last);   // log-bps relative return since setup start
     // Momentum: compare the gap now with the gap ~IMPROVE_WINDOW_MS ago (clamped to the setup start, so
     // a young setup's momentum is its whole gain so far). ms-based lookback so weekend/session gaps
     // don't distort the "last hour".
@@ -121,7 +137,7 @@ function rankedSetups(series, structures, bos, formingDirs) {
     } else {
       earlierIdx = Math.max(startIdx, last - 4);
     }
-    const gapEarlier = (gs.pp[earlierIdx] - gs.pp[startIdx]) - (rs.pp[earlierIdx] - rs.pp[startIdx]);
+    const gapEarlier = gapBps(gs.pp, rs.pp, startIdx, earlierIdx);
     const gapDelta = gap - gapEarlier;
     rows.push({
       pair, strong: green, weak: red, leanUp: baseUp, dir: lean,
@@ -153,7 +169,7 @@ function rankedSetups(series, structures, bos, formingDirs) {
 // Returns one point per snapshot: [{ ms, sum, count, bos, score (, pairs) }] (score = sum ÷ count, avg).
 function participationSeries(series, gapMin, opts) {
   series = series || {};
-  gapMin = (gapMin == null) ? GAP_MIN_PP : gapMin;
+  gapMin = (gapMin == null) ? GAP_MIN_BPS : gapMin;
   opts = opts || {};
   const bosByBar = opts.bosByBar || null;
   const bosBoost = (opts.bosBoost != null) ? opts.bosBoost : 2;
@@ -185,7 +201,7 @@ function participationSeries(series, gapMin, opts) {
       // Forming gate (same concept as the 8-Index Compare list): the green currency must still be
       // forming up and the red currency still forming down at this bar, else the pair does not count.
       if (requireForming && !(gs.formDir && rs.formDir && gs.formDir[i] === 'up' && rs.formDir[i] === 'down')) continue;
-      const gap = (gs.pp[i] - gs.pp[startIdx]) - (rs.pp[i] - rs.pp[startIdx]);
+      const gap = gapBps(gs.pp, rs.pp, startIdx, i);   // log-bps relative return since setup start
       if (gap > gapMin) {
         const bb = pairBos ? pairBos[i] : null;
         // BoS requires H1 (H1 alone, or H1+H4) — an H4-only break does not count.
@@ -285,22 +301,22 @@ function hasBos(r) {
   return bosSources(r).length > 0;
 }
 
-// A setup is IMPROVING when its gap has widened by at least `minPp` over the momentum window — the
-// lean is actively gaining ground (vs merely being ahead). `minPp` defaults to IMPROVE_ALERT_MIN_PP.
-function isImproving(r, minPp) {
-  const m = (minPp == null) ? IMPROVE_ALERT_MIN_PP : minPp;
+// A setup is IMPROVING when its gap has widened by at least `minBps` log bps over the momentum window —
+// the lean is actively gaining ground (vs merely being ahead). `minBps` defaults to IMPROVE_ALERT_MIN_BPS.
+function isImproving(r, minBps) {
+  const m = (minBps == null) ? IMPROVE_ALERT_MIN_BPS : minBps;
   return !!r && r.gapDelta != null && r.gapDelta >= m;
 }
 
-// The alert trigger set: active-setup pairs whose gap exceeds GAP_FLOOR_PP (the lean is meaningfully
+// The alert trigger set: active-setup pairs whose gap exceeds GAP_FLOOR_BPS (the lean is meaningfully
 // ahead since the setup formed — not a brand-new, ~0-gap setup) that EITHER have a trend-direction BoS
-// OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_PP over the window). No candle-structure
+// OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_BPS over the window). No candle-structure
 // alignment — negative- and ~0-gap setups are excluded. ONE row per pair even when both timeframes
 // fire; `sources` names the BoS timeframes and `improving`/`gapDelta` name the momentum trigger.
 // Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, improving, hasBos }] in gap-desc order.
 function alertable(rows) {
   return (rows || [])
-    .filter((r) => r.gap > GAP_FLOOR_PP && (hasBos(r) || isImproving(r)))
+    .filter((r) => r.gap > GAP_FLOOR_BPS && (hasBos(r) || isImproving(r)))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),
@@ -308,4 +324,4 @@ function alertable(rows) {
     }));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, GAP_MIN_PP, GAP_FLOOR_PP, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_PP };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS };

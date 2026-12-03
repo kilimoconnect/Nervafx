@@ -8,8 +8,8 @@
   var CCYS = ['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD'];
   var JPY = { EUR_JPY:1,GBP_JPY:1,AUD_JPY:1,NZD_JPY:1,CAD_JPY:1,CHF_JPY:1,USD_JPY:1 };
   // A setup is "improving" (gets the ↑ badge + triggers the alert) when its gap widened at least this
-  // many pp over the last hour. Mirrors IMPROVE_ALERT_MIN_PP in research/flow/ranking.js.
-  var IMPROVE_MIN = 0.15;
+  // many LOG BPS over the last hour. Mirrors IMPROVE_ALERT_MIN_BPS in research/flow/ranking.js.
+  var IMPROVE_MIN = 15;
   function pipOf(p){ return JPY[p] ? 0.01 : 0.0001; }
   function precOf(p){ return JPY[p] ? 3 : 5; }
 
@@ -445,9 +445,9 @@
     var pairs=obj.pairs||[];
     var chips=pairs.map(function(x){
       var pq=x.p.split('_'), buy=x.u?pq[0]:pq[1], sell=x.u?pq[1]:pq[0];
-      return '<span class="pchip '+(x.u?'up':'dn')+'">'+x.p.replace('_','/')+' <span class="bs">'+buy+'▸'+sell+'</span> <b>+'+Number(x.g).toFixed(3)+'</b></span>';
+      return '<span class="pchip '+(x.u?'up':'dn')+'">'+x.p.replace('_','/')+' <span class="bs">'+buy+'▸'+sell+'</span> <b>+'+Number(x.g).toFixed(1)+'</b></span>';
     }).join('');
-    leg.innerHTML='<div class="plhead"><b>'+Number(obj.v).toFixed(3)+' pp</b> participation · '
+    leg.innerHTML='<div class="plhead"><b>'+Number(obj.v).toFixed(1)+' log bps</b> participation · '
       +'<span class="mut"><b>'+(obj.count||0)+'</b> ⚡ BoS pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
       +(chips?('<div class="pchips">'+chips+'</div>'):'<div class="pchips mut">no BoS pair at this point</div>');
   }
@@ -481,9 +481,9 @@
     var wDays=meta.windowDays||3;
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ⚡ BoS pairs</h3>'
-      +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(3)+'&nbsp;pp</span>'
+      +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(1)+'&nbsp;log bps</span>'
       +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> pair'+((cur.count===1)?'':'s')+' in ⚡ BoS (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap over opposing-currency setups with a <b>positive gap</b> that are in <b>break of structure</b> (no BoS → no sum) · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap (log bps) over opposing-currency setups with a <b>positive gap</b> that are in <b>break of structure</b> (no BoS → no sum) · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
     if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
@@ -504,10 +504,10 @@
     if(!cons.length){ h+='<div class="sub">No pair currently has a positive-gap setup in break of structure — participation is 0.</div>'; }
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
-      h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(pp)</th><th style="width:40%">Share</th></tr></thead><tbody>';
+      h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(log&nbsp;bps)</th><th style="width:40%">Share</th></tr></thead><tbody>';
       cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">⚡ '+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS</span>'):'';
         h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+bb+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
-        +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(3)+'</td>'
+        +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(1)+'</td>'
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.gap/maxG*100))+'%;background:var(--up)"></span></td></tr>'; });
       h+='</tbody></table>';
     }
@@ -522,34 +522,34 @@
     rows = rows || [];
     var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
     // Every pair with an active opposing setup (already forming-gated) is ranked by gap, with NO
-    // candle-structure alignment gate. A setup is shown only once its gap exceeds GAP_FLOOR (0.001 pp)
+    // candle-structure alignment gate. A setup is shown only once its gap exceeds GAP_FLOOR (0.1 log bps)
     // — so freshly-formed ~0-gap setups and negative-gap setups (the lean losing ground) are hidden.
-    // Mirrors GAP_FLOOR_PP in research/flow/ranking.js (same floor the email alert uses).
-    var GAP_FLOOR=0.001;
+    // Mirrors GAP_FLOOR_BPS in research/flow/ranking.js (same floor the email alert uses).
+    var GAP_FLOOR=0.1;
     var shown=rows.filter(function(r){ return r.gap>GAP_FLOOR; });
     var nNeg=rows.length-shown.length;
     var maxG=1; shown.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
     var wrap=document.createElement('div');wrap.className='pairrank';
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.001 pp hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
+    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.1 log bps hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
     var h='<h3>Pairs ranked by gap since setup</h3>'
       +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
-      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="(green now − green at setup start) − (red now − red at setup start), in pp">Gap since setup&nbsp;(pp)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing)">1h&nbsp;Δ&nbsp;(pp)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
+      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="Relative log return of the two indices since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)], in log basis points. Baseline-invariant.">Gap since setup&nbsp;(log&nbsp;bps)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing), in log bps">1h&nbsp;Δ&nbsp;(log&nbsp;bps)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
     if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
     shown.forEach(function(r,i){
-      var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(3);
+      var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
       // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
       if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required (latest H1 close broke its prior-2 range); H4 (latest H4 close, aggregated from H1, broke its prior-2 range) only rides along with H1 — never H4 alone. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
-      // Momentum (1h gap change): improving if the gap widened ≥ IMPROVE_MIN over the last hour. An
-      // improving setup gets its own badge; deterioration shows in the column only (no badge).
+      // Momentum (1h gap change): improving if the gap widened ≥ IMPROVE_MIN log bps over the last hour.
+      // An improving setup gets its own badge; deterioration shows in the column only (no badge).
       var d=(r.gapDelta==null)?null:Number(r.gapDelta);
       var improving=(d!=null&&d>=IMPROVE_MIN);
-      var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d.toFixed(3)+' pp over the last hour (lean gaining ground). Triggers an email alert.">↑ improving +'+d.toFixed(3)+'</span>'):'';
+      var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d.toFixed(1)+' log bps over the last hour (lean gaining ground). Triggers an email alert.">↑ improving +'+d.toFixed(1)+'</span>'):'';
       var momCls=(d==null)?'flat':(d>0?'up':(d<0?'dn':'flat'));
-      var momStr=(d==null)?'—':((d>0?'▲ +':(d<0?'▼ ':'~ '))+d.toFixed(3));
+      var momStr=(d==null)?'—':((d>0?'▲ +':(d<0?'▼ ':'~ '))+d.toFixed(1));
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+impBadge+'</td>'
         +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
@@ -612,7 +612,7 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of ⚡ BoS pairs (pp)</span>'
+      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of ⚡ BoS pairs (log bps)</span>'
         +'<span class="k">0 when no BoS pair qualifies · higher = more/deeper BoS setups</span>'
         +'<span class="k">qualifying = active setup with a positive gap</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>';

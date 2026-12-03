@@ -29,7 +29,7 @@ const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION } = require('../research/flow/config');
-const { dirSeries, rankedSetups, participationSeries, GAP_MIN_PP } = require('../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries } = require('../research/flow/ranking');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
@@ -513,7 +513,7 @@ module.exports = async function handler(req, res) {
       // shown as a flat 0, not hidden. Each point carries the contributing pairs for the hover list.
       const line = pts.map((pt) => ({
         t: pt.ms, v: pt.sum, count: pt.count, bos: pt.bos || 0,
-        pairs: (pt.pairs || []).map((x) => ({ p: x.pair, u: x.leanUp, g: Math.round(x.gap * 1000) / 1000 })),
+        pairs: (pt.pairs || []).map((x) => ({ p: x.pair, u: x.leanUp, g: Math.round(x.gap * 10) / 10 })),
       }));
       // The qualifying pairs that make up the current value, gap-desc — positive gap AND a trend-direction
       // BoS (the only pairs that contribute to the sum).
@@ -530,9 +530,9 @@ module.exports = async function handler(req, res) {
         ok: true, version: FLOW_VERSION, mode, view: 'participation', render: 'line',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
-        meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, unit: '15M snapshots', valueLabel: 'participation (pp)', nPoints: pts.length },
+        meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, unit: '15M snapshots', valueLabel: 'participation (log bps)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup across every pair with an active opposing-currency setup whose gap is POSITIVE and that is in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction. A pair with no trend-direction BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no BoS pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup (log basis points) across every pair with an active opposing-currency setup whose gap is POSITIVE and that is in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction. Gap = 10000·[ln(bought-index now/at setup start) − ln(sold-index now/at setup start)]. A pair with no trend-direction BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no BoS pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 
