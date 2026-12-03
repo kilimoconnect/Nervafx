@@ -29,11 +29,28 @@ function pairPrecision(pair) { return JPY_PAIRS.has(pair) ? 3 : 5; }
 // DISPLAY preset only — its trading performance has not been established.
 const DEFAULT_PAIR_PIPS = 5;
 
-// Currency-index step is expressed in PERCENTAGE POINTS from the daily baseline. Default 0.15 pp.
-// If returns are stored as decimals, 0.15 pp corresponds to 0.0015 internally; this chart runs the
-// block engine on the index's signed % path (pp), so the step is literally 0.15 (pp). Bigger bricks
-// = fewer, more significant direction flips — the current brick drives the currency's buy/sell lean.
+// Currency-index step is expressed in PERCENTAGE POINTS from the daily baseline. This FLAT value is
+// now only a FALLBACK (used when the dynamic calibration below can't run, e.g. too little history).
+// The live step per currency is calibrated from its own trailing volatility — see INDEX_CALIBRATION.
 const DEFAULT_INDEX_STEP_PP = 0.15;
+
+// Dynamic per-currency step calibration (research/flow/calibration.js). Each currency's index step is
+// scaled by its OWN trailing volatility so every currency confirms ~targetBricksPerDay bricks/day —
+// a flat step made loud currencies (e.g. JPY) flip far more often than quiet ones (e.g. EUR). The
+// step is recomputed each EAT day from the last `lookbackDays` days, so it tracks the market; the
+// cadence (bricks/day) is the fixed design parameter and the step floats.
+//   step_ccy = clamp( meanDailyRangePp_ccy / targetBricksPerDay , floorPp , ∞ ) rounded to roundPp
+// calibratedTf: the resolution used only for the volatility estimate (H1 is plenty for a daily range
+// and ~4× lighter to load than M15; the cross-currency ratios are unchanged). targetBricksPerDay 2.5
+// keeps USD ≈ 0.15 at the 180-day baseline, with the others spread by volatility (JPY≈0.17, EUR≈0.10).
+const INDEX_CALIBRATION = {
+  lookbackDays: 180,
+  calibratedTf: 'H1',
+  targetBricksPerDay: 2.5,
+  floorPp: 0.10,
+  roundPp: 0.01,
+  minPointsPerDay: 10,
+};
 
 const RES_MS = { M5: M5_MS, M15: M15_MS, H1: H1_MS };
 const PAIR_RESOLUTIONS = ['M5', 'M15', 'H1'];
@@ -76,6 +93,6 @@ function instrumentFor(id) {
 
 module.exports = {
   FLOW_VERSION, PAIRS, CURRENCIES, JPY_PAIRS,
-  RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_PAIR_PIPS, DEFAULT_INDEX_STEP_PP,
+  RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_PAIR_PIPS, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION,
   pairPip, pairPrecision, roundPrice, pairInstrument, indexInstrument, allInstruments, instrumentFor,
 };

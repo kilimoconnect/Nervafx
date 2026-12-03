@@ -397,6 +397,7 @@
       var top='<div class="top"><span class="ccy">'+p.currency+'</span><span class="rk">#'+(order[p.currency]||'–')+'</span>';
       if(p.finalDir)top+='<span class="dir '+(p.finalDir==='up'?'up':'dn')+'">'+(p.finalDir==='up'?'▲ up':'▼ down')+(p.lastConfirmMs?' · '+durStr(d.asOfUtc? (Date.parse(d.asOfUtc)-p.lastConfirmMs):null):'')+'</span>';
       top+='<span class="pp '+(pp>=0?'up':'dn')+'">'+(pp==null?'—':(pp>=0?'+':'')+pp.toFixed(3)+'pp')+'</span>';
+      if(p.step!=null)top+='<span class="stp" title="volatility-calibrated brick step (daily, trailing 180-day)" style="font-size:10px;color:var(--text-muted);margin-left:6px">◼ '+p.step+'pp</span>';
       if(p.bosDir&&p.bosDir===p.finalDir)top+='<span class="bos '+(p.bosDir==='up'?'up':'dn')+'" title="15M break of structure in the trend direction — latest closed M15 closed '+(p.bosDir==='up'?'above the prior 8-candle high':'below the prior 8-candle low')+'">⚡ BoS '+(p.bosDir==='up'?'▲':'▼')+'</span>';
       top+='</div>';
       card.innerHTML=top;
@@ -411,7 +412,7 @@
     var pr=buildPairStrength(d.pairRows||[]); if(pr) host.appendChild(pr);
     // 2) currency strength section (title + meta + coverage) — below the table
     var chead=document.createElement('div'); chead.className='cmpHead';
-    var meta=d.meta?('step <b>'+d.meta.step+'pp</b> · '+d.meta.resolution+' basket snapshots · continuous Renko over a fixed '+((d.meta.lookbackDays)||45)+'-day lookback · pairs ranked by gap since setup'):'';
+    var meta=d.meta?((d.meta.stepMode==='override'?('flat step <b>'+d.meta.step+'pp</b>'):'<b>per-currency volatility-scaled step</b> (daily, 180-day)')+' · '+d.meta.resolution+' basket snapshots · continuous Renko over a fixed '+((d.meta.lookbackDays)||45)+'-day lookback · pairs ranked by gap since setup'):'';
     var covLine=''; if(d.coverage){ var cc=d.coverage; covLine='Index M15 · '+(cc.nObs||0)+' snapshots · '+(cc.gaps&&cc.gaps.length?cc.gaps.length+' gap(s)':'no gaps')+' · baseline '+(d.baselineUtc?eatStamp(Date.parse(d.baselineUtc)):'—'); }
     chead.innerHTML='<h3 class="cmpTitle">Currency Strength · 8 Indices</h3>'+(meta?'<div class="cmpMeta">'+meta+'</div>':'')+(covLine?'<div class="cmpMeta">'+covLine+'</div>':'');
     host.appendChild(chead);
@@ -571,10 +572,10 @@
     var d=S.data, hdr=document.getElementById('charthdr'), cov=document.getElementById('coverage');
     var title='', sub='';
     if(S.view==='sim'){ title='EUR/USD · Simulated example'; sub='<b>5-pip</b> step · 10-pip reversal · width = <b>received quote updates</b>'; }
-    else if(S.view==='compare'){ title='Currency Strength · 8 Indices'; sub=d.meta?('step <b>'+d.meta.step+'pp</b> · '+d.meta.resolution+' basket snapshots · 8 currencies ranked, then every pair ranked by its strength gap'):''; }
+    else if(S.view==='compare'){ title='Currency Strength · 8 Indices'; sub=d.meta?((d.meta.stepMode==='override'?('flat step <b>'+d.meta.step+'pp</b>'):'<b>per-currency volatility-scaled step</b> (daily, 180-day)')+' · '+d.meta.resolution+' basket snapshots · 8 currencies ranked, then every pair ranked by its strength gap'):''; }
     else if(d&&d.meta){ var m=d.meta; title=(m.label||S.instrument)+' · Inverted Flow';
       if(m.kind==='pair')sub='step <b>'+m.step+'</b> ('+m.stepPips+' pip) · <b>'+m.resolution+' closes</b> · width = received closes';
-      else sub='step <b>'+m.step+'pp</b> · <b>M15 basket snapshots</b>'+(d.daily?' · single day':' · multi-day window')+' · width = basket snapshots';
+      else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b>'+(d.daily?' · single day':' · multi-day window')+' · width = basket snapshots';
     }
     // the compare & participation views render their own title/coverage inside #host — keep header empty
     var ownHead=(S.view==='compare'||S.view==='participation');

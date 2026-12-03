@@ -28,11 +28,12 @@ const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel } = require('../
 const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
-const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, FLOW_VERSION } = require('../research/flow/config');
+const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION } = require('../research/flow/config');
 const { dirSeries, rankedSetups, participationSeries, GAP_MIN_PP } = require('../research/flow/ranking');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
+const { calibrateSteps } = require('../research/flow/calibration');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -254,6 +255,42 @@ function runIndexFlow(built, ccy, baselineMs, cutoffMs, step) {
 // by real crossings, so the window edge does not affect the bricks at the cutoff in practice.
 const COMPARE_LOOKBACK_DAYS = 45;
 
+// ── Dynamic per-currency step calibration ──────────────────────────────────────────────────────────
+// Each currency's index step is scaled by its OWN trailing volatility (research/flow/calibration.js),
+// so every currency confirms ~INDEX_CALIBRATION.targetBricksPerDay bricks/day instead of a loud
+// currency flipping far more often than a quiet one under a flat step. Recomputed once per EAT day
+// (the calibration window ends at 00:00 EAT of the cutoff day, so it uses only completed days — no
+// look-ahead — and is stable within the day). Cached in module scope keyed by that day, so repeated
+// requests and the alert cron in one warm instance don't reload the 180-day window.
+const CAL_H1_MS = 3600000;
+let _calCache = { key: null, data: null };
+function flatSteps(v) { const o = {}; CURRENCIES.forEach((c) => { o[c] = v; }); return o; }
+async function calibratedIndexSteps(sb, calBaseMs) {
+  const key = 'd' + calBaseMs;
+  if (_calCache.key === key && _calCache.data) return _calCache.data;
+  const lb = INDEX_CALIBRATION.lookbackDays, tf = INDEX_CALIBRATION.calibratedTf;
+  let data;
+  try {
+    const fromMs = calBaseMs - lb * DAY_MS;
+    // H1 is enough for a daily-range estimate and ~4× lighter to load than M15.
+    const by = tf === 'H1'
+      ? await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(calBaseMs) }, 8)
+      : await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(calBaseMs) }, 8);
+    const built = buildIndices(by, { baseMs: tf === 'H1' ? CAL_H1_MS : M15_MS });
+    const cal = built.ok ? calibrateSteps(built, { ...INDEX_CALIBRATION, fallbackStep: DEFAULT_INDEX_STEP_PP }) : null;
+    data = (cal && cal.steps)
+      ? { ok: true, steps: cal.steps, ranges: cal.ranges, meta: cal.meta, params: cal.params, calBaseMs }
+      : { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, reason: built && built.reason }, calBaseMs };
+  } catch (e) {
+    data = { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, error: String((e && e.message) || e) }, calBaseMs };
+  }
+  _calCache = { key, data };
+  return data;
+}
+// ?step, when supplied, is a FLAT absolute override applied to EVERY currency (for experimentation /
+// the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
+function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
+
 // Compute the full 8-index comparison payload (panels + per-pair candle structure + H1/H4 BoS + the
 // signed gap-since-setup pair ranking) at a cutoff. Shared by the GET handler and the BoS email-alert
 // cron so both see exactly the same set. Returns { available:false, reason } or { available:true,
@@ -292,16 +329,20 @@ async function computeCompareData(sb, q, asOfMs) {
     const h4Bos = bosDirH1Prior2(doneBy(h4by[p], H4_MS));
     if (h1Bos || h4Bos) bos[p] = { h1: h1Bos || null, h4: h4Bos || null };
   });
-  const step = Math.min(5, Math.max(0.001, parseFloat(q.step) || DEFAULT_INDEX_STEP_PP));
+  // Dynamic per-currency step: calibrated once per EAT day from each currency's trailing volatility.
+  // An optional ?step flat override replaces all of them (for experimentation / the UI step box).
+  const cal = await calibratedIndexSteps(sb, dayStart(cutoffMs));
+  const override = stepOverrideOf(q);
+  const steps = {}; CURRENCIES.forEach((c) => { steps[c] = override != null ? override : Math.round((cal.steps[c] || DEFAULT_INDEX_STEP_PP) * 1e6) / 1e6; });
   // One continuous Renko per currency; keep each currency's aligned pp + confirmed-direction series
   // (all share the same synchronized timeline) so the setup/gap ranking can walk them together.
   const series = {};
   const panels = CURRENCIES.map((ccy) => {
     const io = indexObs(built, ccy, baselineMs, cutoffMs);
     if (!io.ok || io.observations.length < 2) {
-      return { currency: ccy, available: false, reason: io.ok ? 'insufficient basket snapshots' : io.reason, lastPp: null, lastIndexValue: null, finalDir: null, lastConfirmMs: null, bosDir: null, flow: null };
+      return { currency: ccy, available: false, reason: io.ok ? 'insufficient basket snapshots' : io.reason, lastPp: null, lastIndexValue: null, finalDir: null, lastConfirmMs: null, bosDir: null, flow: null, step: steps[ccy] };
     }
-    const r = runBlocks(io.observations, { anchor: 0, step, precision: 3 });
+    const r = runBlocks(io.observations, { anchor: 0, step: steps[ccy], precision: 3 });
     r.baselineValue = io.baselineValue;
     r.lastIndexValue = io.observations[io.observations.length - 1].raw;
     r.lastPp = io.observations[io.observations.length - 1].value;
@@ -318,7 +359,7 @@ async function computeCompareData(sb, q, asOfMs) {
       dir, formDir,
     };
     return {
-      currency: ccy, available: true, reason: null,
+      currency: ccy, available: true, reason: null, step: steps[ccy],
       lastPp: r.lastPp, lastIndexValue: r.lastIndexValue,
       finalDir: r.finalDir, lastConfirmMs: r.events.length ? r.events[r.events.length - 1].ms : null,
       bosDir: r.bosDir || null, flow: r,
@@ -341,7 +382,7 @@ async function computeCompareData(sb, q, asOfMs) {
   //                    this matches the opposing-brick setups until a real reversal confirms.
   const pairRows = rankedSetups(series, structures, bos);
   const pairRowsGated = rankedSetups(series, structures, bos, formingDirs);
-  return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, step, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
+  return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -426,9 +467,9 @@ module.exports = async function handler(req, res) {
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'compare',
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
-        meta: { kind: 'index', step: cd.step, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
+        meta: { kind: 'index', steps: cd.steps, stepMode: cd.stepOverride != null ? 'override' : 'dynamic', step: (cd.steps && cd.steps.USD) || null, calibration: cd.calibration, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Each currency\'s brick step is calibrated daily from its own trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp), so a volatile currency no longer flips bricks more often than a calm one. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
       });
     }
 
@@ -511,19 +552,24 @@ module.exports = async function handler(req, res) {
     const day = await loadIndexWindow(sb, q, asOfMs);
     if (!day.built.ok) return res.json({ ok: true, available: false, reason: day.built.reason, mode, view, instrument: inst.id });
     const built = day.built, baselineMs = day.baselineMs, cutoffMs = day.cutoffMs;
-    const step = Math.min(5, Math.max(0.001, parseFloat(q.step) || DEFAULT_INDEX_STEP_PP));
+    // Dynamic step: this currency's volatility-calibrated step (daily, trailing 180d), unless ?step
+    // supplies a flat absolute override.
+    const calS = await calibratedIndexSteps(sb, dayStart(cutoffMs));
+    const idxOverride = stepOverrideOf(q);
+    const step = idxOverride != null ? idxOverride : Math.round((calS.steps[inst.currency] || DEFAULT_INDEX_STEP_PP) * 1e6) / 1e6;
     const r = runIndexFlow(built, inst.currency, baselineMs, cutoffMs, step);
     return res.json({
       ok: true, version: FLOW_VERSION, mode: 'close', view: 'single', instrument: inst.id, available: !!r.ok, reason: r.ok ? null : r.reason,
       asOfUtc: iso(cutoffMs), baselineMs, baselineUtc: iso(baselineMs), sinceMs: day.sinceMs, sinceUtc: iso(day.sinceMs), daily: day.daily,
       meta: {
-        kind: 'index', label: inst.label, currency: inst.currency, step, precision: 3,
+        kind: 'index', label: inst.label, currency: inst.currency, step, stepMode: idxOverride != null ? 'override' : 'dynamic',
+        calibration: { ok: calS.ok, params: calS.params, meta: calS.meta[inst.currency] || null }, precision: 3,
         unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15',
         baselineValue: r.ok ? r.baselineValue : null, anchor: 0,
       },
       coverage: coverageForIndex(built),
       flow: r.ok ? r : null,
-      disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index on M15 basket snapshots over the loaded window (reconciles with Evolution), UNVALIDATED. Width = basket snapshots. No orders.',
+      disclaimer: 'Zero-sum 1/8 ' + inst.currency + ' index on M15 basket snapshots over the loaded window (reconciles with Evolution), UNVALIDATED. Brick step ' + step + 'pp is calibrated daily from this currency\'s trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp). Width = basket snapshots. No orders.',
     });
   } catch (e) {
     res.status(500).json({ ok: false, error: String((e && e.message) || e) });
