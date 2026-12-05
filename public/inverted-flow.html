@@ -137,6 +137,24 @@
   .imp{display:inline-flex;align-items:center;gap:2px;font-size:9.5px;font-weight:800;letter-spacing:.02em;padding:1px 6px;border-radius:5px;border:1px solid;white-space:nowrap;vertical-align:middle;color:var(--up);border-color:rgba(22,199,132,.5);background:rgba(22,199,132,.1)}
   .ptbl .pair .imp{margin-left:6px}
   .ptbl td.mom.up{color:var(--up);font-weight:700}.ptbl td.mom.dn{color:var(--dn);font-weight:700}.ptbl td.mom.flat{color:var(--text-muted)}
+  /* confirmation-speed cells + tags (research overlay) */
+  .ptbl td.spd{font-variant-numeric:tabular-nums;font-weight:700}
+  .ptbl td.spd.fast{color:var(--up)}.ptbl td.spd.mid{color:var(--text)}.ptbl td.spd.slow{color:var(--yellow)}.ptbl td.spd.na{color:var(--text-muted);font-weight:400}
+  .ptbl .lstag{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.04em;padding:1px 5px;border-radius:4px;border:1px solid;vertical-align:middle}
+  .ptbl .lstag.up{color:var(--up);border-color:rgba(22,199,132,.5)}.ptbl .lstag.dn{color:var(--dn);border-color:rgba(246,70,93,.5)}
+  .ptbl .age{display:inline-block;margin-left:5px;font-size:9.5px;font-weight:600;color:var(--text-muted)}
+  .ptbl tr.grouphd td{background:color-mix(in srgb,var(--text-muted) 10%,transparent);color:var(--text-muted);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;cursor:default;padding:8px}
+  .ptbl tr.grouphd:hover td{background:color-mix(in srgb,var(--text-muted) 10%,transparent)}
+  .cmpcard .sspeed{margin:2px 0 6px}
+  .cmpcard .sspeed.na{font-size:10px;color:var(--text-muted)}
+  .cmpcard .sbar{height:4px;border-radius:3px;background:color-mix(in srgb,var(--text-muted) 18%,transparent);overflow:hidden;margin-bottom:4px}
+  .cmpcard .sfill{display:block;height:100%;border-radius:3px;background:var(--text-muted)}
+  .cmpcard .sfill.fast{background:var(--up)}.cmpcard .sfill.mid{background:var(--accent)}.cmpcard .sfill.slow{background:var(--yellow)}.cmpcard .sfill.na{background:var(--text-muted)}
+  .cmpcard .sstats{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px;color:var(--text-muted);align-items:center}
+  .cmpcard .sstat i{font-style:normal;opacity:.7;margin-right:3px;text-transform:uppercase;letter-spacing:.03em}
+  .cmpcard .sstat b{font-weight:800}
+  .cmpcard .sstat b.fast{color:var(--up)}.cmpcard .sstat b.mid{color:var(--text)}.cmpcard .sstat b.slow{color:var(--yellow)}.cmpcard .sstat b.na{color:var(--text-muted)}
+  .cmpcard .sqwarn{color:var(--yellow);font-weight:700}
   .cmpcard .ccy{font-size:16px;font-weight:800}
   .cmpcard .rk{font-size:11px;color:var(--text-muted)}
   .cmpcard .pp{margin-left:auto;font-size:15px;font-weight:800;font-variant-numeric:tabular-nums}

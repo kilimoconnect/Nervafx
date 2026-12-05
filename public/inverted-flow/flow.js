@@ -88,6 +88,10 @@
     chartType: (function(){ var q=qp('chart'); if(q==='candles'||q==='renko')return q; try{var s=localStorage.getItem('nfx_flow_chart'); if(s==='candles')return 'candles';}catch(e){} return 'renko'; })(),
     candleTf: (function(){ var ok={'5m':1,'15m':1,'30m':1,'1H':1,'4H':1,'1D':1,'1W':1,'1M':1}; var q=qp('tf'); if(ok[q])return q; try{var s=localStorage.getItem('nfx_flow_tf'); if(ok[s])return s;}catch(e){} return '1H'; })(),
     alignedOnly: qp('aligned')==='0' ? false : true,
+    // Pair ranking mode for the 8-Index Compare table: 'speed' (colour + confirmation speed, default) or
+    // 'gap' (the existing signed-gap ordering). bosOnly filters to H1-required BoS setups.
+    rankBy: (function(){ var q=qp('rankby'); if(q==='gap'||q==='speed')return q; try{var s=localStorage.getItem('nfx_flow_rankby'); if(s==='gap'||s==='speed')return s;}catch(e){} return 'speed'; })(),
+    bosOnly: (function(){ try{return localStorage.getItem('nfx_flow_bosonly')==='1';}catch(e){} return false; })(),
     zoom: 1,
     cursor: null,            // replay cursor (null = full)
     data: null, computed: null, play: null, speed: 4,
@@ -405,6 +409,7 @@
       if(p.improving&&p.strengthDelta!=null)top+='<span class="imp" title="Strength extending — this currency has moved +'+p.strengthDelta.toFixed(1)+' log bps further in its '+(p.finalDir==='up'?'up':'down')+'-trend over the last hour (the single-currency analogue of a pair setup improving).">↑ extending +'+p.strengthDelta.toFixed(1)+'</span>';
       top+='</div>';
       card.innerHTML=top;
+      if(p.available) card.insertAdjacentHTML('beforeend', cardSpeedHtml(p.speed));
       if(p.flow&&p.available){ card.appendChild(miniSvg(p.flow,vMin,vMax)); }
       else { var nd=document.createElement('div');nd.className='coverage warn';nd.textContent=p.reason||'unavailable';card.appendChild(nd); }
       card.style.cursor='pointer';
@@ -413,7 +418,7 @@
     });
     host.innerHTML='';
     // 1) pairs ranked by gap since setup — on top
-    var pr=buildPairStrength(d.pairRows||[]); if(pr) host.appendChild(pr);
+    var pr=buildPairStrength(d); if(pr) host.appendChild(pr);
     // 2) currency strength section (title + meta + coverage) — below the table
     var chead=document.createElement('div'); chead.className='cmpHead';
     var meta=d.meta?((d.meta.stepMode==='override'?('flat step <b>'+d.meta.step+'pp</b>'):'<b>per-currency volatility-scaled step</b> (daily, 180-day)')+' · '+d.meta.resolution+' basket snapshots · continuous Renko over a fixed '+((d.meta.lookbackDays)||45)+'-day lookback · pairs ranked by gap since setup'):'';
@@ -519,48 +524,153 @@
   // Render the pair ranking the server computed (research/flow/ranking.js rankedSetups): pairs with an
   // ACTIVE opposing-currency setup (two currencies' current Renko bricks point opposite ways — green =
   // buy, red = sell), ranked by the SIGNED GAP since each setup began. Rows already arrive gap-sorted.
-  function buildPairStrength(rows){
-    rows = rows || [];
-    var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-rows.length;
-    // Every pair with an active opposing setup (already forming-gated) is ranked by gap, with NO
-    // candle-structure alignment gate. A setup is shown only once its gap exceeds GAP_FLOOR (0.1 log bps)
-    // — so freshly-formed ~0-gap setups and negative-gap setups (the lean losing ground) are hidden.
-    // Mirrors GAP_FLOOR_BPS in research/flow/ranking.js (same floor the email alert uses).
-    var GAP_FLOOR=0.1;
-    var shown=rows.filter(function(r){ return r.gap>GAP_FLOOR; });
-    var nNeg=rows.length-shown.length;
-    var maxG=1; shown.forEach(function(r){ if(Math.abs(r.gap)>maxG) maxG=Math.abs(r.gap); });
+  // ---- confirmation-speed formatting (research overlay; UNVALIDATED) ----
+  // Relative speed → "2.4×"; its class buckets fast / mid / slow for colour.
+  function fmtRel(x){ return (x==null||!isFinite(x))?'—':((x>=10?Math.round(x):x.toFixed(x<1?2:1))+'×'); }
+  function relCls(x){ return (x==null||!isFinite(x))?'na':(x>=1.5?'fast':(x<0.75?'slow':'mid')); }
+  // Why a currency's speed is unavailable for ranking (shown in the cell tooltip + the unranked note).
+  function speedReason(sv){
+    if(!sv||!sv.available) return 'no opposing-colour confirmation to measure';
+    if(sv.reason==='insufficient-history') return 'insufficient speed history ('+(sv.baselineCount||0)+' of 5+ comparable events)';
+    if(sv.reason==='closure-span') return 'latest confirmation spans a market closure / data gap — its clock-time speed is unreliable';
+    if(sv.reason==='opening'||sv.reason==='no-confirmation') return 'no prior confirmation to measure speed';
+    if(sv.reason==='zero-duration') return 'zero / invalid duration';
+    return sv.reason||'';
+  }
+  // A full speed tooltip for a currency leg or a card.
+  function speedTip(sv){
+    if(!sv||!sv.available) return speedReason(sv);
+    var t='Effective relative speed '+fmtRel(sv.effectiveRelative)+' of typical (the confirmed speed, slowed as the forming brick ages). '
+      +'Latest: '+(sv.kind||'event')+' crossed its threshold in '+durStr(sv.durationMs)+' at '+(sv.speedPpPerHour!=null?sv.speedPpPerHour.toFixed(3):'—')+' pp/h (confirmed '+fmtRel(sv.confirmedRelative)+' of typical). '
+      +'Baseline = median of '+(sv.baselineCount||0)+' prior '+(sv.kind||'')+'s. Confirmed '+durStr(sv.ageMs)+' ago.';
+    if(sv.spanClosure) t+=' ⚑ latest interval spans a market closure / data gap (clock-time speed).';
+    if(sv.insufficientHistory) t+=' ⚑ fewer than 5 comparable prior events.';
+    return t;
+  }
+  // A pair-table speed cell for one leg (effective relative speed, or "—" with the reason).
+  function spdCell(sv){
+    if(!sv||!sv.rankable||sv.effectiveRelative==null) return '<td class="num spd na" title="'+esc(speedReason(sv))+'">—</td>';
+    return '<td class="num spd '+relCls(sv.effectiveRelative)+'" title="'+esc(speedTip(sv))+'">'+fmtRel(sv.effectiveRelative)+'</td>';
+  }
+  // BoS timeframes in the lean direction (H1 required; H4 only rides along). Mirrors ranking.bosSources.
+  function bosSrcs(r){
+    var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
+    if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
+    return srcs;
+  }
+  // Per-currency speed block for a Compare card: a capped speed bar (same encoding on all 8 cards) +
+  // latest duration, confirmed & effective relative speed, time since confirmation, data-quality flag.
+  var SPEED_BAR_CAP=3;   // bar fills at ≥3× typical (disclosed); keeps one slow/fast scale across cards
+  function cardSpeedHtml(sv){
+    if(!sv||!sv.available) return '<div class="sspeed na"><span class="sqwarn" title="'+esc(speedReason(sv))+'">confirmation speed n/a</span></div>';
+    var eff=sv.effectiveRelative, conf=sv.confirmedRelative;
+    var barw=(eff==null||!isFinite(eff))?0:Math.max(2,Math.min(100,Math.round(eff/SPEED_BAR_CAP*100)));
+    var warn='';
+    if(sv.spanClosure) warn='<span class="sqwarn" title="latest confirmation spans a market closure / data gap — its clock-time speed is unreliable and it is excluded from ranking">⚑ gap</span>';
+    else if(sv.insufficientHistory) warn='<span class="sqwarn" title="fewer than 5 comparable prior events — excluded from speed ranking">⚑ thin</span>';
+    return '<div class="sspeed" title="'+esc(speedTip(sv))+'. Bar = effective relative speed, capped at '+SPEED_BAR_CAP+'× typical.">'
+      +'<div class="sbar"><span class="sfill '+relCls(eff)+'" style="width:'+barw+'%"></span></div>'
+      +'<div class="sstats"><span class="sstat"><i>dur</i>'+durStr(sv.durationMs)+'</span>'
+      +'<span class="sstat"><i>conf</i>'+fmtRel(conf)+'</span>'
+      +'<span class="sstat"><i>eff</i><b class="'+relCls(eff)+'">'+fmtRel(eff)+'</b></span>'
+      +'<span class="sstat"><i>since</i>'+durStr(sv.ageMs)+'</span>'+warn+'</div></div>';
+  }
+
+  // Render the opposing-currency pair ranking. Two orderings (S.rankBy): 'speed' (colour + confirmation
+  // speed — the slower leg's effective relative speed, default) or 'gap' (the existing signed-gap order).
+  // d.pairSpeed carries the gap rows augmented with each leg's speed + the pair speed score, pre-split
+  // into the speed-ranked group and the unranked group (a leg without a valid/complete speed).
+  function buildPairStrength(d){
+    d = d || {};
+    var ps = d.pairSpeed || null;
+    var allRows = (ps && ps.rows) ? ps.rows : (d.pairRows || []);   // gap-sorted, speed-augmented
+    var sp = d.speedParams || {};
+    var nTotal=(PAIRS&&PAIRS.length)||28, nNoSetup=nTotal-allRows.length;
+    var mode = (S.rankBy==='gap') ? 'gap' : 'speed';
+    var bosOnly = !!S.bosOnly;
+    var passBos=function(r){ return !bosOnly || bosSrcs(r).length>0; };
+
+    // Row groups per mode.
+    var GAP_FLOOR=0.1, ranked=[], unranked=[], nNeg=0, nBosHidden=0;
+    if(mode==='speed'){
+      // Speed table: NO gap floor (negative gaps shown). Ranked = both legs have a valid speed.
+      ranked=(ps?ps.ranked:allRows.filter(function(r){return r.speedRankable;})).filter(passBos);
+      unranked=(ps?ps.unranked:allRows.filter(function(r){return !r.speedRankable;})).filter(passBos);
+      if(bosOnly){ nBosHidden=(allRows.length)-(ranked.length+unranked.length); }
+    } else {
+      // Gap table: keep the existing behaviour — hide gap ≤ GAP_FLOOR, order by gap (rows already are).
+      var shown=allRows.filter(function(r){ return r.gap>GAP_FLOOR; });
+      nNeg=allRows.length-shown.length;
+      ranked=shown.filter(passBos);
+      if(bosOnly){ nBosHidden=shown.length-ranked.length; }
+    }
+    var maxBar=1;
+    ranked.forEach(function(r){ var v=(mode==='speed')?(r.pairSpeedScore||0):Math.abs(r.gap); if(v>maxBar)maxBar=v; });
+
     var wrap=document.createElement('div');wrap.className='pairrank';
+    // header: title + ranking selector + H1-BoS filter
+    var h='<h3>Pairs ranked by '+(mode==='speed'?'colour + confirmation speed':'gap since setup')
+      +'<label class="flt" title="How to order the opposing-colour setups">sort'
+      +' <select id="rankBySel"><option value="speed"'+(mode==='speed'?' selected':'')+'>colour + speed</option><option value="gap"'+(mode==='gap'?' selected':'')+'>gap since setup</option></select></label>'
+      +'<label class="flt" title="Show only setups with an H1 (or H1+H4) break of structure in the lean direction"><input type="checkbox" id="bosOnlyChk"'+(bosOnly?' checked':'')+'> H1 BoS only</label>'
+      +'</h3>';
+    // notes
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.1 log bps hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
-    var h='<h3>Pairs ranked by gap since setup</h3>'
-      +(notes.length?('<div class="sub">'+notes.join('<br>')+'</div>'):'')
-      +'<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th title="Buy currency — current Renko brick is green (up)">Buy</th><th title="Sell currency — current Renko brick is red (down)">Sell</th><th class="num" title="Relative log return of the two indices since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)], in log basis points. Baseline-invariant.">Gap since setup&nbsp;(log&nbsp;bps)</th><th class="num" title="Change in the gap over the last hour — improving (▲, gap widening, lean gaining ground) or deteriorating (▼, gap narrowing), in log bps">1h&nbsp;Δ&nbsp;(log&nbsp;bps)</th><th>Lean</th><th style="width:20%">Gap</th></tr></thead><tbody>';
-    if(!shown.length){ h+='<tr><td colspan="8" class="noalign">No pairs with a positive gap right now.</td></tr>'; }
-    shown.forEach(function(r,i){
+    if(mode==='speed') notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> of the two legs'+"'"+' <b>effective relative speed</b> (latest confirmed brick speed vs that currency'+"'"+'s own median, slowed as the forming brick ages). Speed is an <b>observed feature</b> — trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b> (no trading calendar); closure-spanning confirmations are flagged and dropped to the unranked group. Negative gaps are shown.');
+    else if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.1 log bps hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
+    if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H1 BoS hidden</b> by the filter.');
+    if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
+
+    // table
+    var cols='<thead><tr><th>#</th><th>Pair</th>'
+      +'<th title="Buy currency — its index Renko brick is green (up)">Buy&nbsp;▲</th>'
+      +'<th title="Sell currency — its index Renko brick is red (down)">Sell&nbsp;▼</th>'
+      +'<th class="num" title="Buy leg: effective relative confirmation speed = its latest confirmed brick speed ÷ its own median comparable-event speed, slowed as the forming brick ages. Hover a value for the breakdown.">Buy&nbsp;spd</th>'
+      +'<th class="num" title="Sell leg: effective relative confirmation speed (as the buy leg).">Sell&nbsp;spd</th>'
+      +'<th class="num" title="Pair speed score = min(buy, sell) effective relative speed — the slower supporting leg, so one fast currency cannot mask a stalled opposite leg.">Score</th>'
+      +'<th class="num" title="Signed gap since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)] log basis points. Baseline-invariant. Ranking only.">Gap&nbsp;(log&nbsp;bps)</th>'
+      +'<th class="num" title="Change in the gap over the last hour — improving (▲) or deteriorating (▼), log bps">1h&nbsp;Δ</th>'
+      +'<th style="width:16%">'+(mode==='speed'?'Score':'Gap')+'</th></tr></thead>';
+    h+='<table class="ptbl">'+cols+'<tbody>';
+    var barColOf=function(r){ return (mode==='speed')?(r.pairSpeedScore||0):Math.abs(r.gap); };
+    var rowHtml=function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
-      var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
-      // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
-      if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
-      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required (latest H1 close broke its prior-2 range); H4 (latest H4 close, aggregated from H1, broke its prior-2 range) only rides along with H1 — never H4 alone. Both = one badge.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
-      // Momentum (1h gap change): improving if the gap widened ≥ IMPROVE_MIN log bps over the last hour.
-      // An improving setup gets its own badge; deterioration shows in the column only (no badge).
-      var d=(r.gapDelta==null)?null:Number(r.gapDelta);
-      var improving=(d!=null&&d>=IMPROVE_MIN);
-      var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d.toFixed(1)+' log bps over the last hour (lean gaining ground). Triggers an email alert.">↑ improving +'+d.toFixed(1)+'</span>'):'';
-      var momCls=(d==null)?'flat':(d>0?'up':(d<0?'dn':'flat'));
-      var momStr=(d==null)?'—':((d>0?'▲ +':(d<0?'▼ ':'~ '))+d.toFixed(1));
-      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+r.pair.replace('_','/')+bosBadge+impBadge+'</td>'
-        +'<td class="s">'+r.strong+'</td><td class="w">'+r.weak+'</td>'
+      var srcs=bosSrcs(r);
+      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required; H4 only rides along with H1 — never H4 alone.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      var d2=(r.gapDelta==null)?null:Number(r.gapDelta);
+      var improving=(d2!=null&&d2>=IMPROVE_MIN);
+      var impBadge=improving?(' <span class="imp" title="Improving — the gap has widened by '+d2.toFixed(1)+' log bps over the last hour.">↑ improving +'+d2.toFixed(1)+'</span>'):'';
+      var momCls=(d2==null)?'flat':(d2>0?'up':(d2<0?'dn':'flat'));
+      var momStr=(d2==null)?'—':((d2>0?'▲ +':(d2<0?'▼ ':'~ '))+d2.toFixed(1));
+      var ls=r.leanUp?'LONG':'SHORT';
+      var lsTag=' <span class="lstag '+(r.leanUp?'up':'dn')+'" title="'+(r.leanUp?'Buy the base (green), sell the quote (red)':'Sell the base (red), buy the quote (green)')+'">'+ls+'</span>';
+      var bage=(r.buySpeed&&r.buySpeed.ageMs!=null)?('<span class="age">'+durStr(r.buySpeed.ageMs)+'</span>'):'';
+      var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
+      var score=(r.pairSpeedScore!=null)?('<td class="num spd '+relCls(r.pairSpeedScore)+'" style="font-weight:800" title="min(buy, sell) effective relative speed = the slower leg.">'+fmtRel(r.pairSpeedScore)+'</td>'):'<td class="num spd na" title="one leg has no complete speed measurement">—</td>';
+      var barv=Math.max(4,Math.round(barColOf(r)/maxBar*100));
+      var barcol=(mode==='speed')?'var(--accent)':gcol;
+      return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
+        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+impBadge+'</td>'
+        +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
+        +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
+        +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score
         +'<td class="num" style="color:'+gcol+';font-weight:700">'+gstr+'</td>'
         +'<td class="num mom '+momCls+'">'+momStr+'</td>'
-        +'<td class="lean '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'▲ up':'▼ down')+'</td>'
-        +'<td><span class="bar" style="width:'+Math.max(4,Math.round(Math.abs(r.gap)/maxG*100))+'%;background:'+gcol+'"></span></td></tr>';
-    });
+        +'<td><span class="bar" style="width:'+barv+'%;background:'+barcol+'"></span></td></tr>';
+    };
+    if(!ranked.length){ h+='<tr><td colspan="10" class="noalign">'+(mode==='speed'?'No opposing-colour setup with a complete speed measurement'+(bosOnly?' and an H1 BoS':'')+' right now.':'No pairs with a positive gap right now.')+'</td></tr>'; }
+    ranked.forEach(function(r,i){ h+=rowHtml(r,i); });
+    // Unranked group (speed mode): eligible opposing-colour setups whose speed is incomplete.
+    if(mode==='speed' && unranked.length){
+      h+='<tr class="grouphd"><td colspan="10">Unranked — opposing-colour setups without a complete speed measurement ('+unranked.length+')</td></tr>';
+      unranked.forEach(function(r,i){ h+=rowHtml(r,i); });
+    }
     h+='</tbody></table>';
     wrap.innerHTML=h;
+    // wire the selector + filter
+    var sel=wrap.querySelector('#rankBySel'); if(sel) sel.onchange=function(){ S.rankBy=(this.value==='gap')?'gap':'speed'; try{localStorage.setItem('nfx_flow_rankby',S.rankBy);}catch(e){} renderCompare(); };
+    var chk=wrap.querySelector('#bosOnlyChk'); if(chk) chk.onchange=function(){ S.bosOnly=this.checked; try{localStorage.setItem('nfx_flow_bosonly',S.bosOnly?'1':'0');}catch(e){} renderCompare(); };
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
     return wrap;
   }

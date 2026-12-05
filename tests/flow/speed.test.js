@@ -1,0 +1,165 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const { runBlocks } = require('../../research/flow/blocks');
+const { eventSpeeds, currencySpeed, pairSpeedScore, attachPairSpeed, median } = require('../../research/flow/speed');
+
+const H = 3600000;        // one hour in ms
+const S = 0.15;           // step (pp), matching the brief's worked example
+
+// Build a runBlocks result from [value, hoursFromStart] points. obs[0] is the anchor seed (value 0).
+function flow(points, opts) {
+  const obs = points.map(([v, h]) => ({ value: v, ms: Math.round(h * H) }));
+  return runBlocks(obs, Object.assign({ anchor: 0, step: S, precision: 6 }, opts || {}));
+}
+// A stream of up-continuations: the opening break at hour 1, then continuations whose DURATIONS (hours)
+// are given. Returns the flow. Value after k confirmed up bricks = k*S.
+function upStream(durationsH) {
+  const pts = [[0, 0], [S, 1]];           // seed + opening up (confirms brick 1 at hour 1)
+  let h = 1, lvl = 1;
+  for (const d of durationsH) { h += d; lvl += 1; pts.push([lvl * S, h]); }
+  return flow(pts);
+}
+
+test('single-brick continuation speed = step / durationHours (10h vs 1h → 10×)', () => {
+  // opening up @1h, then a 10h continuation, then a 1h continuation.
+  const f = upStream([10, 1]);
+  const sp = eventSpeeds(f, { step: S });
+  assert.strictEqual(sp.length, 3);
+  assert.strictEqual(sp[0].kind, 'opening');
+  assert.strictEqual(sp[0].available, false, 'opening block has no prior confirmation → unavailable');
+  assert.strictEqual(sp[0].speedPpPerHour, null);
+  // 10-hour continuation
+  assert.strictEqual(sp[1].kind, 'continuation');
+  assert.strictEqual(sp[1].distUnits, 1);
+  assert.ok(Math.abs(sp[1].distPp - 0.15) < 1e-9);
+  assert.ok(Math.abs(sp[1].speedPpPerHour - 0.015) < 1e-9, '0.15 / 10h = 0.015 pp/h');
+  // 1-hour continuation
+  assert.ok(Math.abs(sp[2].speedPpPerHour - 0.15) < 1e-9, '0.15 / 1h = 0.15 pp/h');
+  assert.ok(Math.abs(sp[2].speedPpPerHour / sp[1].speedPpPerHour - 10) < 1e-9, 'latest is 10× the previous');
+});
+
+test('reversal covers 2×S; multi-brick jump shares one observation (one duration, full distance)', () => {
+  // up to brick 2 (value 0.30), then a single obs at 0.00 → DOWN reversal (2×S), 3h later.
+  const rev = flow([[0, 0], [S, 1], [2 * S, 2], [0, 5]]);
+  const rs = eventSpeeds(rev, { step: S });
+  const last = rs[rs.length - 1];
+  assert.strictEqual(last.kind, 'reversal');
+  assert.strictEqual(last.distUnits, 2, 'reversal threshold distance = 2 units');
+  assert.ok(Math.abs(last.distPp - 0.30) < 1e-9);
+  assert.ok(Math.abs(last.speedPpPerHour - 0.30 / 3) < 1e-9, '2×S over 3h');
+
+  // up to brick 1 (0.15), then ONE obs at 0.60 (4 units) → three up continuations in one multi event.
+  const jump = flow([[0, 0], [S, 1], [4 * S, 3]]);
+  const ev = jump.events[jump.events.length - 1];
+  assert.strictEqual(ev.levels.length, 3, 'three bodies confirmed by one observation');
+  assert.strictEqual(ev.eventKind, 'multi');
+  assert.strictEqual(ev.distUnits, 3, 'full crossed distance = 3 units');
+  const js = eventSpeeds(jump, { step: S });
+  const jl = js[js.length - 1];
+  assert.strictEqual(jl.kind, 'multi');
+  assert.ok(Math.abs(jl.speedPpPerHour - (3 * S) / 2) < 1e-9, '3×S over one 2h interval, counted once');
+});
+
+test('relativeSpeed = latest speed ÷ median of previous comparable same-type events', () => {
+  // five 10h continuations (median 0.015 pp/h), then a 1h continuation (0.15 pp/h) → 10× typical.
+  const f = upStream([10, 10, 10, 10, 10, 1]);
+  const s = currencySpeed(f, { step: S, cutoffMs: f.lastMs, minPrior: 5, baselineN: 10 });
+  assert.strictEqual(s.latestKind, 'continuation');
+  assert.strictEqual(s.baselineCount, 5, 'five prior continuations in the baseline');
+  assert.ok(Math.abs(s.baselineMedian - 0.015) < 1e-9);
+  assert.ok(Math.abs(s.confirmedRelative - 10) < 1e-9, 'latest 0.15 / median 0.015 = 10× typical');
+  assert.strictEqual(s.insufficientHistory, false);
+  assert.strictEqual(s.rankable, true);
+});
+
+test('insufficient baseline history → not rankable, reason insufficient-history', () => {
+  const f = upStream([10, 1]);            // only one prior continuation
+  const s = currencySpeed(f, { step: S, cutoffMs: f.lastMs, minPrior: 5, baselineN: 10 });
+  assert.strictEqual(s.baselineCount, 1);
+  assert.strictEqual(s.insufficientHistory, true);
+  assert.strictEqual(s.rankable, false);
+  assert.strictEqual(s.reason, 'insufficient-history');
+});
+
+test('a fast event followed by a long stall → effective relative speed collapses below confirmed', () => {
+  const f = upStream([10, 10, 10, 10, 10, 1]);   // latest = a fast 1h continuation
+  const confirmMs = f.lastMs;
+  // Cutoff 20 hours after that confirmation with nothing new confirmed (a stalled forming brick).
+  const s = currencySpeed(f, { step: S, cutoffMs: confirmMs + 20 * H, minPrior: 5 });
+  assert.ok(s.confirmedRelative > 5, 'confirmed speed still records the fast brick');
+  assert.ok(s.effectiveRelative < s.confirmedRelative, 'effective speed is penalised by the elapsed stall');
+  // effectiveDuration = max(1h, 20h) = 20h → effectiveSpeed = 0.15/20, relative = that / 0.015 = 0.5
+  assert.ok(Math.abs(s.effectiveRelative - 0.5) < 1e-9);
+});
+
+test('closure/missing-data span is flagged and excluded from ranking and from baselines', () => {
+  // opening @1h, five 10h continuations, then a continuation whose interval contains a 48h gap.
+  const base = [[0, 0], [S, 1]];
+  let h = 1, lvl = 1;
+  for (let k = 0; k < 5; k++) { h += 10; lvl += 1; base.push([lvl * S, h]); }
+  // Final continuation: a mid-interval 48h jump in observation time (weekend-like) before it confirms.
+  const preGap = [lvl * S + S * 0.4, h + 48];    // a non-confirming observation 48h later (still forming)
+  lvl += 1; const confirm = [lvl * S, h + 48 + 1];
+  const f = flow(base.concat([preGap, confirm]));
+  const sp = eventSpeeds(f, { step: S, closureGapMs: 1.5 * H });
+  const last = sp[sp.length - 1];
+  assert.strictEqual(last.spanClosure, true, '48h inter-obs gap flags the interval');
+  assert.strictEqual(last.available, true, 'speed is still computed (not silently dropped)');
+  assert.strictEqual(last.rankable, false, 'but a closure-spanning event is not rankable');
+  const s = currencySpeed(f, { step: S, cutoffMs: f.lastMs, closureGapMs: 1.5 * H, minPrior: 5 });
+  assert.strictEqual(s.rankable, false);
+  assert.strictEqual(s.reason, 'closure-span');
+});
+
+test('cutoff drives the forming-brick age (replay excludes future state)', () => {
+  const f = upStream([10, 1]);
+  const atConfirm = currencySpeed(f, { step: S, cutoffMs: f.lastMs, minPrior: 1 });
+  const laterCut = currencySpeed(f, { step: S, cutoffMs: f.lastMs + 5 * H, minPrior: 1 });
+  assert.strictEqual(atConfirm.ageMs, 0);
+  assert.strictEqual(laterCut.ageMs, 5 * H);
+  assert.ok(laterCut.effectiveRelative < atConfirm.effectiveRelative, 'a later cutoff ages the brick');
+});
+
+test('pair speed score = the slower of the two legs; a stalled leg caps a fast partner', () => {
+  // BUY currency: fast and fresh (latest 1h continuation, cutoff at confirmation).
+  const buy = upStream([10, 10, 10, 10, 10, 1]);
+  const buyS = currencySpeed(buy, { step: S, cutoffMs: buy.lastMs, minPrior: 5 });
+  // SELL currency: same history but stalled 20h since its last confirmation → low effective speed.
+  const sell = upStream([10, 10, 10, 10, 10, 1]);
+  const sellS = currencySpeed(sell, { step: S, cutoffMs: sell.lastMs + 20 * H, minPrior: 5 });
+  assert.ok(buyS.effectiveRelative > sellS.effectiveRelative);
+  const score = pairSpeedScore(buyS, sellS);
+  assert.ok(Math.abs(score - sellS.effectiveRelative) < 1e-12, 'score follows the slower (stalled) leg');
+
+  // attachPairSpeed splits ranked vs unranked and never mutates the gap fields.
+  const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 42, gapDelta: 3, bos: null }];
+  const speedByCcy = { EUR: buyS, USD: sellS };
+  const { ranked, unranked, rows: aug } = attachPairSpeed(rows, speedByCcy);
+  assert.strictEqual(ranked.length, 1);
+  assert.strictEqual(unranked.length, 0);
+  assert.strictEqual(aug[0].gap, 42, 'gap preserved unchanged');
+  assert.ok(Math.abs(aug[0].pairSpeedScore - sellS.effectiveRelative) < 1e-12);
+});
+
+test('a pair with one unavailable leg goes to the unranked group', () => {
+  const buy = upStream([10, 10, 10, 10, 10, 1]);
+  const buyS = currencySpeed(buy, { step: S, cutoffMs: buy.lastMs, minPrior: 5 });
+  const thin = upStream([10, 1]);                           // too little history → not rankable
+  const thinS = currencySpeed(thin, { step: S, cutoffMs: thin.lastMs, minPrior: 5 });
+  const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 10, bos: null }];
+  const { ranked, unranked } = attachPairSpeed(rows, { EUR: buyS, USD: thinS });
+  assert.strictEqual(ranked.length, 0);
+  assert.strictEqual(unranked.length, 1);
+  assert.strictEqual(unranked[0].speedRankable, false);
+  assert.strictEqual(unranked[0].pairSpeedScore, null);
+});
+
+test('median helper handles odd/even and ignores non-finite', () => {
+  assert.strictEqual(median([3, 1, 2]), 2);
+  assert.strictEqual(median([4, 1, 2, 3]), 2.5);
+  assert.strictEqual(median([1, NaN, 3]), 2);
+  assert.strictEqual(median([]), null);
+});

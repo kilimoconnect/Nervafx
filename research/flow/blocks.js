@@ -117,11 +117,28 @@ function runBlocks(observations, opts) {
         dir: b.dir, kind: b.kind, openUnit: b.openUnit, closeUnit: b.closeUnit,
         open: priceOf(b.openUnit), close: priceOf(b.closeUnit),
       }));
+      // Confirmation-event geometry for speed/velocity analysis (pure, deterministic):
+      //   fromUnit → toUnit : the confirmed level BEFORE and AFTER this (possibly multi-body) event, in
+      //                       integer step-units from the anchor. distUnits = |toUnit − fromUnit| is the
+      //                       net THRESHOLD distance crossed (1×S continuation, 2×S reversal, N×S jump).
+      //   eventKind         : 'opening' (first block, no prior confirmation) | 'continuation' | 'reversal'
+      //                       | 'multi' (one observation confirmed several bodies — shared ms, one duration).
+      //   durationMs        : ms of this confirmation − ms of the previous confirmation (startMs). RAW clock
+      //                       time; there is no trading calendar, so a caller converts to hours and must
+      //                       treat closure-spanning intervals (see maxStepMs) as elapsed clock time.
+      //   maxStepMs         : the largest gap between consecutive observations inside this interval
+      //                       (startMs → each pending obs). A value well above the bar spacing means the
+      //                       interval spanned a closed market or a missing-data hole — a flag for callers.
+      const fromUnit = Cu, toUnit = res.Cu;
+      const eventKind = levels.length > 1 ? 'multi' : levels[0].kind;
+      let maxStepMs = 0, _prevStepMs = startMs;
+      for (const q of pending) { const d = q.ms - _prevStepMs; if (d > maxStepMs) maxStepMs = d; _prevStepMs = q.ms; }
       const ev = {
         seq: eventSeq++, ms: p.ms, eventId: 'e' + (eventSeq) + '@' + p.ms,
         activity, startValue, startMs, trace,
         levels, observedTrigger: p.value, bid: p.bid != null ? p.bid : null, ask: p.ask != null ? p.ask : null,
         obsHigh, obsLow,
+        fromUnit, toUnit, distUnits: Math.abs(toUnit - fromUnit), eventKind, durationMs: p.ms - startMs, maxStepMs,
         flags: { multiJump: levels.length > 1, gap, stale: !!p.stale },
       };
       events.push(ev);
