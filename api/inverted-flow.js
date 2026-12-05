@@ -35,7 +35,7 @@ const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observ
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
-const { dailyBos, currentDayBreakH1 } = require('../research/flow/dailyBos');
+const { dailyBos, currentDayBreakH1, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -574,23 +574,28 @@ module.exports = async function handler(req, res) {
     }
 
     if (view === 'participation') {
-      // Market participation = the SUM of the gap-since-setup across every currently-qualifying pair
-      // that is in BREAK OF STRUCTURE in its setup direction (active opposing-currency setup, POSITIVE
-      // gap, AND a trend-direction BoS — H4 alone or H4+H1, never H1 alone). A pair with NO BoS adds
-      // nothing. It is ZERO when no BoS pair qualifies, and rises as more BoS pairs set up and their
-      // gaps widen. Reuses the compare engine; trailing display window (?days, cap 14).
+      // Market participation = the SUM of the gap-since-setup across every currently-qualifying pair that
+      // passes the SAME gate as the 8-Index Compare list / BoS alert: an active opposing-currency setup,
+      // POSITIVE gap, a recent trend-direction DAILY BoS (the compare-list gate), AND a trend-direction
+      // intraday BoS — H4 alone or H4+H1, never H1 alone. A pair that fails either BoS adds nothing. It is
+      // ZERO when none qualify, and rises as more qualifying pairs set up and their gaps widen. Reuses the
+      // compare engine; trailing display window (?days, cap 14).
       const cd = await computeCompareData(sb, { view: 'participation' }, asOfMs);
       if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
-      // Per-bar BoS direction per pair across the series timeline, so only pairs in break-of-structure
-      // contribute — consistently through history, not just at "now".
+      // Per-bar direction per pair across the series timeline, so the gate is applied consistently through
+      // history, not just at "now": the intraday H1/H4 BoS (bosByBar) and the recent daily BoS (dailyByBar).
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
-      const bosByBar = {};
-      PAIRS.forEach((p) => { bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs); });
+      const bosByBar = {}, dailyByBar = {};
+      PAIRS.forEach((p) => {
+        bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs);
+        dailyByBar[p] = dailyBosBars(cd.byPair[p], timelineMs, { lookback: 7, intMs: M15_MS });
+      });
       // requireForming: a pair counts at a bar only when both currencies' forming direction (= confirmed
       // Renko direction) opposes — the SAME qualification concept the 8-Index Compare list uses.
-      // requireBos: a pair contributes ONLY while it has a trend-direction BoS (no BoS → no sum).
+      // requireDaily: a pair counts only while it has a recent trend-direction DAILY BoS (the compare-list
+      //   gate). requireBos: and a trend-direction intraday BoS (H4, or H4+H1 — never H1 alone).
       // collectPairs: attach the contributing pairs per bar so the chart can list them on hover.
-      const full = participationSeries(cd.series, 0, { bosByBar, requireForming: true, requireBos: true, collectPairs: true });
+      const full = participationSeries(cd.series, 0, { bosByBar, dailyByBar, requireForming: true, requireDaily: true, requireBos: true, collectPairs: true });
       const windowDays = Math.min(14, Math.max(0.25, parseFloat(q.days) || 3));
       const fromMs = cd.cutoffMs - windowDays * DAY_MS;
       // Drop weekend snapshots (no FX market): a point's EAT (UTC+3) weekday of Sat(6) or Sun(0).
@@ -604,9 +609,11 @@ module.exports = async function handler(req, res) {
         t: pt.ms, v: pt.sum, count: pt.count, bos: pt.bos || 0,
         pairs: (pt.pairs || []).map((x) => ({ p: x.pair, u: x.leanUp, g: Math.round(x.gap * 10) / 10 })),
       }));
-      // The qualifying pairs that make up the current value, gap-desc — positive gap AND a trend-direction
-      // BoS (the only pairs that contribute to the sum).
-      const contributors = (cd.pairRowsGated || []).filter((r) => r.gap > 0)
+      // The qualifying pairs that make up the current value, gap-desc — the SAME gate as the 8-Index Compare
+      // list / alert: a recent trend-direction DAILY BoS (dailyBosQualifies), POSITIVE gap, AND a trend-
+      // direction intraday BoS (H4, or H4+H1 — never H1 alone). Sourced from the speed-augmented rows so the
+      // daily-BoS gate is already attached.
+      const contributors = ((cd.pairSpeed && cd.pairSpeed.rows) || []).filter((r) => r.dailyBosQualifies && r.gap > 0)
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
           const b = r.bos || {};
@@ -614,14 +621,15 @@ module.exports = async function handler(req, res) {
           const sources = []; if (b.h4 === leanDir) { sources.push('H4'); if (b.h1 === leanDir) sources.push('H1'); }
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
         })
-        .filter((c) => c.bos);   // no BoS → not part of the sum, so not a contributor
+        .filter((c) => c.bos)   // no intraday BoS → not part of the sum, so not a contributor
+        .sort((a, b) => b.gap - a.gap);
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'participation', render: 'line',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         line, current: { sum: last.sum, count: last.count, bos: last.bos || 0 }, contributors,
         meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, unit: '15M snapshots', valueLabel: 'participation (log bps)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup (log basis points) across every pair with an active opposing-currency setup whose gap is POSITIVE and that is in break-of-structure (H1, optionally with H4 — H1 required) in its setup direction. Gap = 10000·[ln(bought-index now/at setup start) − ln(sold-index now/at setup start)]. A pair with no trend-direction BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no BoS pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+        disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup (log basis points) across every pair that passes the same gate as the 8-Index Compare list / alert — an active opposing-currency setup, a POSITIVE gap, a recent trend-direction DAILY BoS (a day closed beyond the previous weekday\'s high/low, last 7 EAT weekdays), AND a trend-direction intraday break-of-structure (H4, optionally with H1 — H4 required) in its setup direction. Gap = 10000·[ln(bought-index now/at setup start) − ln(sold-index now/at setup start)]. A pair failing either BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
       });
     }
 

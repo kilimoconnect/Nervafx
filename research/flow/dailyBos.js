@@ -121,4 +121,59 @@ function currentDayBreakH1(candles, cutoffMs, intMs) {
   return { up, down, curDayMs: curDay, prevDayMs: prev.dayMs, prevHigh: prev.high, prevLow: prev.low, upClose: up ? maxC : null, downClose: down ? minC : null };
 }
 
-module.exports = { dailyBos, dailyCandles, currentDayBreakH1 };
+/**
+ * Per-bar daily-BoS DIRECTION aligned to `timelineMs` (ascending). For each timeline instant t it reports
+ * the direction ('up'|'down'|null) of the MOST RECENT daily BoS within the last `lookback` EAT weekday
+ * candles AS OF t — the same rule as dailyBos(), evaluated at every bar so the participation breadth series
+ * can apply the daily-BoS gate historically (not just at "now"). The forming day at t uses its close so far
+ * (the latest finer-candle close ≤ t); completed days use their final high/low/close. Weekends excluded.
+ * No look-ahead: only finer candles CLOSED (openMs + intMs) at/before each t are used.
+ *   opts.lookback (default 7), opts.intMs (finer-candle interval, default M15 = 900000).
+ * Returns an array the same length as timelineMs, each 'up' | 'down' | null.
+ */
+function dailyBosBars(candles, timelineMs, opts) {
+  const o = opts || {};
+  const lookback = o.lookback || 7;
+  const intMs = o.intMs || 900000;
+  const tl = timelineMs || [];
+  const out = new Array(tl.length).fill(null);
+  if (!tl.length) return out;
+  const cs = (candles || []).filter((c) => isFinite(c.close)).sort((a, b) => a.openMs - b.openMs);
+  const completed = [];           // finalised weekday daily candles (ascending), { high, low, close }
+  let form = null;                // the latest weekday day still accumulating: { dayMs, high, low, close, lastMs }
+  let ci = 0;
+  // Virtual day array = completed ++ (form ? [form] : []) — identical to dailyCandles(cs, t, intMs). Return
+  // the direction of the most recent BoS within the last `lookback` days (newest → oldest, first wins).
+  const lastDir = () => {
+    const n = completed.length + (form ? 1 : 0);
+    if (n < 2) return null;
+    const at = (i) => (i < completed.length ? completed[i] : form);
+    const last = n - 1;
+    const start = Math.max(1, n - lookback);
+    for (let i = last; i >= start; i--) {
+      const cur = at(i), prev = at(i - 1);
+      if (cur.close > prev.high) return 'up';
+      if (cur.close < prev.low) return 'down';
+    }
+    return null;
+  };
+  for (let k = 0; k < tl.length; k++) {
+    const t = tl[k];
+    while (ci < cs.length && (cs[ci].openMs + intMs) <= t) {
+      const c = cs[ci]; ci++;
+      const dm = dayStart(c.openMs);
+      if (isEatWeekend(dm)) continue;                       // Sat/Sun EAT — not a trading day; skip
+      if (form && dm !== form.dayMs) { completed.push({ high: form.high, low: form.low, close: form.close }); form = null; }
+      if (!form) { form = { dayMs: dm, high: c.high, low: c.low, close: c.close, lastMs: c.openMs }; }
+      else {
+        if (c.high > form.high) form.high = c.high;
+        if (c.low < form.low) form.low = c.low;
+        if (c.openMs >= form.lastMs) { form.close = c.close; form.lastMs = c.openMs; }   // latest close wins
+      }
+    }
+    out[k] = lastDir();
+  }
+  return out;
+}
+
+module.exports = { dailyBos, dailyCandles, currentDayBreakH1, dailyBosBars };

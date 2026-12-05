@@ -342,6 +342,20 @@ test('participationSeries requireForming: a pair counts only on bars where both 
   assert.strictEqual(ser[2].count, 1, 'gate off → counted regardless of forming');
 });
 
+test('participationSeries requireDaily: a pair counts only on bars where its daily-BoS matches the lean', () => {
+  // Both EUR_USD and GBP_USD lean up at i=2. Give EUR_USD a daily BoS up (matches) and GBP_USD down (wrong).
+  const dailyByBar = { EUR_USD: [null, null, 'up'], GBP_USD: [null, null, 'down'] };
+  const ser = participationSeries(PART_S, PMIN, { dailyByBar, requireDaily: true });
+  assert.strictEqual(ser[2].count, 1, 'only the daily-qualifying pair counts');
+  assert.ok(Math.abs(ser[2].sum - GAP_EUR2) < 1e-9, 'sum = gEUR only (GBP_USD daily is against the lean)');
+  // No daily map for a pair → it never qualifies under requireDaily.
+  const none = participationSeries(PART_S, PMIN, { dailyByBar: {}, requireDaily: true });
+  assert.strictEqual(none[2].count, 0, 'no daily direction → excluded');
+  // Gate off (default) → both count regardless of daily direction.
+  const off = participationSeries(PART_S, PMIN);
+  assert.strictEqual(off[2].count, 2);
+});
+
 test('participationSeries weights a qualifying pair ×bosBoost when its BoS matches the lean', () => {
   // At i=2 both EUR_USD and GBP_USD qualify. Give EUR_USD an up-BoS at i=2 only.
   const bosByBar = { EUR_USD: [null, null, { h1: null, h4: 'up' }] };

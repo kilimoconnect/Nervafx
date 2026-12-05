@@ -165,6 +165,10 @@ function rankedSetups(series, structures, bos, formingDirs) {
 //   opts.requireBos: when true, a pair contributes ONLY when it has a trend-direction BoS at that bar
 //        (no BoS → no contribution to the sum); the ×bosBoost weight is NOT applied (every counted pair
 //        is a BoS pair, so a uniform boost would be meaningless). Off by default (back-compatible).
+//   opts.dailyByBar: { PAIR: [ 'up'|'down'|null, ... ] }  per-timeline-bar DAILY-BoS direction (optional).
+//   opts.requireDaily: when true, a pair contributes ONLY at a bar where its daily-BoS direction matches
+//        the lean (the 8-Index Compare daily-BoS gate, applied historically). Needs dailyByBar. Off by
+//        default (back-compatible).
 //   opts.collectPairs: when true, each returned point also carries `pairs`: the contributing pairs at
 //        that bar, gap-desc, as [{ pair, leanUp, gap, bos }] — so the UI can list them on hover.
 // Returns one point per snapshot: [{ ms, sum, count, bos, score (, pairs) }] (score = sum ÷ count, avg).
@@ -176,6 +180,8 @@ function participationSeries(series, gapMin, opts) {
   const bosBoost = (opts.bosBoost != null) ? opts.bosBoost : 2;
   const requireForming = !!opts.requireForming;
   const requireBos = !!opts.requireBos;
+  const dailyByBar = opts.dailyByBar || null;
+  const requireDaily = !!opts.requireDaily;
   const collectPairs = !!opts.collectPairs;
   // Canonical timeline = the longest available currency's ms (all share the synchronized grid).
   let ms = null;
@@ -190,6 +196,7 @@ function participationSeries(series, gapMin, opts) {
     if (!sb || !sq || !sb.dir || !sq.dir) return;
     const n = Math.min(sb.dir.length, sq.dir.length, N);
     const pairBos = bosByBar ? bosByBar[pair] : null;
+    const pairDaily = dailyByBar ? dailyByBar[pair] : null;
     let lean = null, startIdx = -1;
     for (let i = 0; i < n; i++) {
       const db = sb.dir[i], dq = sq.dir[i];
@@ -202,6 +209,9 @@ function participationSeries(series, gapMin, opts) {
       // Forming gate (same concept as the 8-Index Compare list): the green currency must still be
       // forming up and the red currency still forming down at this bar, else the pair does not count.
       if (requireForming && !(gs.formDir && rs.formDir && gs.formDir[i] === 'up' && rs.formDir[i] === 'down')) continue;
+      // Daily-BoS gate (the 8-Index Compare listing gate, applied per bar): a recent trend-direction daily
+      // BoS must be in effect, else the pair does not count at this bar.
+      if (requireDaily && !(pairDaily && pairDaily[i] === curLean)) continue;
       const gap = gapBps(gs.pp, rs.pp, startIdx, i);   // log-bps relative return since setup start
       if (gap > gapMin) {
         const bb = pairBos ? pairBos[i] : null;

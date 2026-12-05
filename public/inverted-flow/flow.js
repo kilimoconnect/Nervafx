@@ -453,8 +453,8 @@
       return '<span class="pchip '+(x.u?'up':'dn')+'">'+x.p.replace('_','/')+' <span class="bs">'+buy+'▸'+sell+'</span> <b>+'+Number(x.g).toFixed(1)+'</b></span>';
     }).join('');
     leg.innerHTML='<div class="plhead"><b>'+Number(obj.v).toFixed(1)+' log bps</b> participation · '
-      +'<span class="mut"><b>'+(obj.count||0)+'</b> BoS pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
-      +(chips?('<div class="pchips">'+chips+'</div>'):'<div class="pchips mut">no BoS pair at this point</div>');
+      +'<span class="mut"><b>'+(obj.count||0)+'</b> qualifying pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
+      +(chips?('<div class="pchips">'+chips+'</div>'):'<div class="pchips mut">no qualifying pair at this point</div>');
   }
   // Participation drawn as a continuous LINE over time: value = Σ signed gap across the qualifying
   // BoS pairs only (no BoS → no contribution), 0 when none. Real EAT time on the x-axis (weekends dropped).
@@ -485,10 +485,10 @@
     var line=d.line, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
     var wDays=meta.windowDays||3;
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of BoS pairs</h3>'
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of qualifying pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(1)+'&nbsp;log bps</span>'
-      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> pair'+((cur.count===1)?'':'s')+' in BoS (0 when none)</span></div>'
-      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap (log bps) over opposing-currency setups with a <b>positive gap</b> that are in <b>break of structure</b> (no BoS → no sum) · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> qualifying pair'+((cur.count===1)?'':'s')+' (0 when none)</span></div>'
+      +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap (log bps) over opposing-currency setups with a <b>positive gap</b> that also pass the 8-Index Compare gate — a recent trend-direction <b>daily BoS</b> AND a trend-direction <b>H4 (or H4+H1) BoS</b> · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
     if(!hasLine){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='No participation data in this window.'; host.appendChild(nb); }
@@ -498,15 +498,15 @@
       var leg=document.createElement('div'); leg.className='lwlegend'; leg.id='plwlegend'; wrap.appendChild(leg);
       host.appendChild(wrap);
       var cap=document.createElement('div'); cap.className='flowcap';
-      cap.textContent='Participation over time = the SUM of the gap-since-setup across the opposing-currency setups with a positive gap that are in break of structure (no BoS → no contribution). It is 0 when none qualify. Hover the line to list the contributing pairs at that point · drag to pan · wheel to zoom.';
+      cap.textContent='Participation over time = the SUM of the gap-since-setup across the opposing-currency setups with a positive gap that also pass the 8-Index Compare gate — a recent trend-direction daily BoS AND a trend-direction H4 (or H4+H1) break of structure. It is 0 when none qualify. Hover the line to list the contributing pairs at that point · drag to pan · wheel to zoom.';
       host.appendChild(cap);
       partChart(line);
     }
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];
     var tbl=document.createElement('div'); tbl.className='pairrank';
-    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' in BoS with a positive gap</span></h3>';
-    if(!cons.length){ h+='<div class="sub">No pair currently has a positive-gap setup in break of structure — participation is 0.</div>'; }
+    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' qualifying with a positive gap</span></h3>';
+    if(!cons.length){ h+='<div class="sub">No pair currently passes the daily + H4 BoS gate with a positive gap — participation is 0.</div>'; }
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
       h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(log&nbsp;bps)</th><th style="width:40%">Share</th></tr></thead><tbody>';
@@ -733,9 +733,9 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of BoS pairs (log bps)</span>'
-        +'<span class="k">0 when no BoS pair qualifies · higher = more/deeper BoS setups</span>'
-        +'<span class="k">qualifying = active setup with a positive gap</span>'
+      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of qualifying pairs (log bps)</span>'
+        +'<span class="k">0 when none qualify · higher = more/deeper qualifying setups</span>'
+        +'<span class="k">qualifying = active setup, positive gap, daily BoS + H4 (or H4+H1) BoS</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>';
       var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';
       return;

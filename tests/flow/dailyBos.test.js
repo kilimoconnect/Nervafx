@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { dailyBos, dailyCandles, currentDayBreakH1 } = require('../../research/flow/dailyBos');
+const { dailyBos, dailyCandles, currentDayBreakH1, dailyBosBars } = require('../../research/flow/dailyBos');
 
 const M15 = 900000;
 const DAY = 86400000;
@@ -122,6 +122,21 @@ test('currentDayBreakH1: today breaks the previous weekday high/low on an H1 clo
   assert.ok(dn && dn.down === true && dn.up === false, 'today broke the previous weekday low');
   // Cutoff on a weekend (Saturday) → no current trading day → null.
   assert.strictEqual(currentDayBreakH1(fri.concat(mon([1.9785])), FRI + DAY + 5 * M15, M15), null, 'Saturday cutoff → null');
+});
+
+test('dailyBosBars gives the same direction at each bar as dailyBos at that cutoff', () => {
+  const d0 = dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.105 });
+  const d1 = dayCandles(MON + DAY, { open: 1.105, high: 1.12, low: 1.10, close: 1.118 });   // up break vs d0 high 1.11
+  const d2 = dayCandles(MON + 2 * DAY, { open: 1.118, high: 1.119, low: 1.09, close: 1.095 }); // down break vs d1 low 1.10
+  const candles = d0.concat(d1, d2);
+  const times = [MON + 50 * M15, MON + DAY, MON + DAY + 50 * M15, MON + 2 * DAY, MON + 2 * DAY + 50 * M15, MON + 3 * DAY];
+  const bars = dailyBosBars(candles, times, { lookback: 7, intMs: M15 });
+  times.forEach((t, i) => {
+    const direct = dailyBos(candles, t, { lookback: 7, intMs: M15 });
+    assert.strictEqual(bars[i], direct ? direct.dir : null, `bar ${i} matches dailyBos at its cutoff`);
+  });
+  assert.strictEqual(bars[3], 'up', 'at the d1 close the latest break is up');
+  assert.strictEqual(bars[5], 'down', 'at the d2 close the latest break is down');
 });
 
 test('a break older than the lookback window is not used', () => {
