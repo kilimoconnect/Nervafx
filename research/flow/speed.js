@@ -61,7 +61,8 @@ function median(xs) {
  * Each record: { seq, ms, startMs, kind, durationMs, durationHours, distUnits, distPp,
  *                speedPpPerHour|null, spanClosure, available, rankable, reason }.
  *   available = a real inter-confirmation speed exists (not the opening block, finite positive duration).
- *   rankable  = available AND not closure-spanning (safe to rank / to use as a baseline sample).
+ *   rankable  = available (safe to rank / to use as a baseline sample). Closure-spanning bricks ARE
+ *               rankable now: their speed is measured over closure-adjusted TRADING time, flagged ⚑.
  */
 function eventSpeeds(flow, opts) {
   const o = opts || {};
@@ -74,19 +75,32 @@ function eventSpeeds(flow, opts) {
     const distUnits = (ev.distUnits != null) ? ev.distUnits : 0;
     const distPp = distUnits * (step || 0);
     const spanClosure = (ev.maxStepMs != null) && (ev.maxStepMs > closureGapMs);
+    // Weekend / closure adjustment. A confirmation interval that straddles a market closure (one gap
+    // between consecutive observations far wider than a normal step) spends most of its WALL-CLOCK time in
+    // a closed market, so its clock-time speed badly understates the real pace. We strip that single
+    // largest closure gap down to a normal step, leaving the TRADING TIME the brick actually took, and
+    // rank on that — the spanClosure flag stays visible (⚑) so the adjustment is disclosed. Only the one
+    // largest gap is removed: enough for the common single-weekend brick, and a rare multi-closure brick
+    // keeps the remaining gaps, erring toward the conservative (slower) reading. For a clean intra-week
+    // brick there is no excess, so activeDuration == wall-clock duration and nothing changes.
+    const closureExcessMs = spanClosure ? Math.max(0, ev.maxStepMs - closureGapMs) : 0;
+    let activeDurationMs = durationMs - closureExcessMs;
+    if (!(activeDurationMs > 0)) activeDurationMs = durationMs;   // guard: never strip to ≤ 0
     // The opening block has no preceding confirmation, so its interval is anchor→first-break, not a
     // brick-to-brick duration: speed is unavailable. Zero/negative duration is unavailable too.
     let reason = null;
     if (kind === 'opening') reason = 'opening';
     else if (!(durationMs > 0)) reason = 'zero-duration';
     const available = reason == null;
-    const speedPpPerHour = available ? distPp / (durationMs / HOUR_MS) : null;
-    if (available && spanClosure) reason = 'closure-span';
+    // Speed is measured over trading time (closure-adjusted). Closure-spanning bricks are now rankable;
+    // only opening/zero-duration bricks are unavailable.
+    const speedPpPerHour = available ? distPp / (activeDurationMs / HOUR_MS) : null;
     return {
       seq: ev.seq, ms: ev.ms, startMs: ev.startMs, kind,
       durationMs, durationHours: durationMs / HOUR_MS,
+      activeDurationMs, activeDurationHours: activeDurationMs / HOUR_MS, closureExcessMs,
       distUnits, distPp, speedPpPerHour,
-      spanClosure, available, rankable: available && !spanClosure, reason,
+      spanClosure, available, rankable: available, reason,
     };
   });
 }
@@ -99,9 +113,10 @@ function eventSpeeds(flow, opts) {
  *   opts.closureGapMs    closure/missing-data gap threshold (see eventSpeeds).
  *   opts.baselineN       how many previous comparable events form the baseline (default 10).
  *   opts.minPrior        minimum valid prior comparable events required (default 5).
- * Returns a flat, display-ready summary (see the fields assembled below). `rankable` is true only when a
- * valid latest confirmed speed AND a sufficient comparable baseline exist and the latest event does not
- * span a closure — i.e. the currency may enter the speed-ranked table.
+ * Returns a flat, display-ready summary (see the fields assembled below). `rankable` is true when a valid
+ * latest confirmed speed AND a sufficient comparable baseline exist — i.e. the currency may enter the
+ * speed-ranked table. A closure-spanning latest brick is still rankable (measured over closure-adjusted
+ * trading time, flagged ⚑); only opening/zero-duration or a thin baseline hold it out.
  */
 function currencySpeed(flow, opts) {
   const o = opts || {};
@@ -111,6 +126,7 @@ function currencySpeed(flow, opts) {
   const recs = eventSpeeds(flow, o);
   const base = {
     available: false, latestKind: null, latestDurationMs: null, latestDurationHours: null,
+    latestActiveDurationMs: null,
     latestDistPp: null, latestConfirmMs: null, ageMs: null,
     speedPpPerHour: null, spanClosure: false,
     baselineMedian: null, baselineCount: 0, baselineN, minPrior,
@@ -138,6 +154,7 @@ function currencySpeed(flow, opts) {
     latestKind: latest.kind,
     latestDurationMs: latest.durationMs,
     latestDurationHours: latest.durationHours,
+    latestActiveDurationMs: latest.activeDurationMs,
     latestDistPp: latest.distPp,
     latestConfirmMs, ageMs,
     speedPpPerHour: latest.speedPpPerHour,
@@ -149,18 +166,20 @@ function currencySpeed(flow, opts) {
   if (latest.speedPpPerHour != null && baselineMedian != null && baselineMedian > 0) {
     out.confirmedRelative = latest.speedPpPerHour / baselineMedian;
   }
-  // Effective (time-adjusted) speed for ranking: penalise a stalled forming brick.
+  // Effective (time-adjusted) speed for ranking: penalise a stalled forming brick. Uses the closure-
+  // adjusted (trading-time) duration, so a weekend-spanning brick is judged on real trading hours, not on
+  // the ~48h it sat through a closed market.
   if (latest.distPp != null && ageMs != null) {
-    const effDurMs = Math.max(latest.durationMs, ageMs);
+    const effDurMs = Math.max(latest.activeDurationMs, ageMs);
     out.effectiveDurationMs = effDurMs;
     if (effDurMs > 0) {
       out.effectiveSpeedPpPerHour = latest.distPp / (effDurMs / HOUR_MS);
       if (baselineMedian != null && baselineMedian > 0) out.effectiveRelative = out.effectiveSpeedPpPerHour / baselineMedian;
     }
   }
-  // Rankable: a valid latest speed, a sufficient same-type baseline, no closure span, finite effective.
+  // Rankable: a valid latest speed, a sufficient same-type baseline, and a finite effective speed. A
+  // closure span no longer disqualifies — it is ranked on closure-adjusted trading time and flagged ⚑.
   if (!latest.available) out.reason = latest.reason || 'no-confirmation';
-  else if (latest.spanClosure) out.reason = 'closure-span';
   else if (insufficientHistory) out.reason = 'insufficient-history';
   else if (!(out.effectiveRelative != null && isFinite(out.effectiveRelative))) out.reason = 'no-effective-speed';
   else out.reason = null;
@@ -173,7 +192,7 @@ function speedView(s) {
   if (!s) return null;
   return {
     available: s.available, rankable: s.rankable, reason: s.reason,
-    kind: s.latestKind, durationMs: s.latestDurationMs, ageMs: s.ageMs,
+    kind: s.latestKind, durationMs: s.latestDurationMs, activeDurationMs: s.latestActiveDurationMs, ageMs: s.ageMs,
     speedPpPerHour: s.speedPpPerHour, confirmedRelative: s.confirmedRelative,
     effectiveRelative: s.effectiveRelative, effectiveSpeedPpPerHour: s.effectiveSpeedPpPerHour,
     baselineCount: s.baselineCount, baselineMedian: s.baselineMedian,

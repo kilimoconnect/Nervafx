@@ -95,8 +95,8 @@ test('a fast event followed by a long stall → effective relative speed collaps
   assert.ok(Math.abs(s.effectiveRelative - 0.5) < 1e-9);
 });
 
-test('closure/missing-data span is flagged and excluded from ranking and from baselines', () => {
-  // opening @1h, five 10h continuations, then a continuation whose interval contains a 48h gap.
+test('closure/missing-data span is flagged but RANKED on closure-adjusted trading time', () => {
+  // opening @1h, five 10h continuations, then a continuation whose interval contains a 48h (weekend) gap.
   const base = [[0, 0], [S, 1]];
   let h = 1, lvl = 1;
   for (let k = 0; k < 5; k++) { h += 10; lvl += 1; base.push([lvl * S, h]); }
@@ -104,14 +104,27 @@ test('closure/missing-data span is flagged and excluded from ranking and from ba
   const preGap = [lvl * S + S * 0.4, h + 48];    // a non-confirming observation 48h later (still forming)
   lvl += 1; const confirm = [lvl * S, h + 48 + 1];
   const f = flow(base.concat([preGap, confirm]));
-  const sp = eventSpeeds(f, { step: S, closureGapMs: 1.5 * H });
+  // Threshold set above the 10h brick spacing of this sparse synthetic stream: in the real index each
+  // brick carries dense M15 samples (maxStep ~15min), so only a genuine weekend gap exceeds 22.5min. Here
+  // the 10h baseline bricks stay un-flagged and only the 48h gap counts as a closure.
+  const CGAP = 20 * H;
+  const sp = eventSpeeds(f, { step: S, closureGapMs: CGAP });
   const last = sp[sp.length - 1];
+  assert.strictEqual(sp[1].spanClosure, false, 'a clean 10h baseline brick is not a closure');
   assert.strictEqual(last.spanClosure, true, '48h inter-obs gap flags the interval');
   assert.strictEqual(last.available, true, 'speed is still computed (not silently dropped)');
-  assert.strictEqual(last.rankable, false, 'but a closure-spanning event is not rankable');
-  const s = currencySpeed(f, { step: S, cutoffMs: f.lastMs, closureGapMs: 1.5 * H, minPrior: 5 });
-  assert.strictEqual(s.rankable, false);
-  assert.strictEqual(s.reason, 'closure-span');
+  assert.strictEqual(last.rankable, true, 'a closure-spanning event is now rankable (weekend-adjusted)');
+  // Wall-clock interval ≈ 49h; the single 48h closure gap is stripped down to one normal step (CGAP),
+  // leaving ≈ 21h of TRADING time. Speed is measured over the active time, not the 49h.
+  assert.ok(Math.abs(last.durationMs - 49 * H) < 1e-6, 'wall-clock duration ~49h');
+  assert.ok(Math.abs(last.activeDurationMs - (49 * H - (48 * H - CGAP))) < 1e-6, 'active duration strips the weekend');
+  assert.ok(Math.abs(last.speedPpPerHour - S / (last.activeDurationMs / H)) < 1e-12, 'speed uses the active duration');
+  assert.ok(last.speedPpPerHour > S / (last.durationMs / H), 'adjusted speed exceeds the raw clock-time speed');
+  const s = currencySpeed(f, { step: S, cutoffMs: f.lastMs, closureGapMs: CGAP, minPrior: 5 });
+  assert.strictEqual(s.rankable, true, 'currency enters the ranking');
+  assert.strictEqual(s.reason, null);
+  assert.strictEqual(s.spanClosure, true, 'the ⚑ closure flag is preserved for disclosure');
+  assert.ok(s.effectiveRelative != null && isFinite(s.effectiveRelative), 'a finite relative speed is produced');
 });
 
 test('cutoff drives the forming-brick age (replay excludes future state)', () => {

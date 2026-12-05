@@ -534,7 +534,7 @@
   function speedReason(sv){
     if(!sv||!sv.available) return 'no opposing-colour confirmation to measure';
     if(sv.reason==='insufficient-history') return 'insufficient speed history ('+(sv.baselineCount||0)+' of 5+ comparable events)';
-    if(sv.reason==='closure-span') return 'latest confirmation spans a market closure / data gap — its clock-time speed is unreliable';
+    if(sv.reason==='closure-span') return 'latest confirmation spans a market closure / data gap';
     if(sv.reason==='opening'||sv.reason==='no-confirmation') return 'no prior confirmation to measure speed';
     if(sv.reason==='zero-duration') return 'zero / invalid duration';
     return sv.reason||'';
@@ -542,10 +542,11 @@
   // A full speed tooltip for a currency leg or a card.
   function speedTip(sv){
     if(!sv||!sv.available) return speedReason(sv);
+    var crossedIn=(sv.spanClosure&&sv.activeDurationMs!=null)?(durStr(sv.activeDurationMs)+' of trading time ('+durStr(sv.durationMs)+' wall-clock incl. a market closure)'):durStr(sv.durationMs);
     var t='Effective speed '+fmtAbs(sv.effectiveSpeedPpPerHour)+' = '+fmtRel(sv.effectiveRelative)+' of typical (the confirmed speed, slowed as the forming brick ages). '
-      +'Latest: '+(sv.kind||'event')+' crossed its threshold in '+durStr(sv.durationMs)+' at '+(sv.speedPpPerHour!=null?sv.speedPpPerHour.toFixed(3):'—')+' pp/h (confirmed '+fmtRel(sv.confirmedRelative)+' of typical). '
+      +'Latest: '+(sv.kind||'event')+' crossed its threshold in '+crossedIn+' at '+(sv.speedPpPerHour!=null?sv.speedPpPerHour.toFixed(3):'—')+' pp/h (confirmed '+fmtRel(sv.confirmedRelative)+' of typical). '
       +'Baseline = median of '+(sv.baselineCount||0)+' prior '+(sv.kind||'')+'s. Confirmed '+durStr(sv.ageMs)+' ago.';
-    if(sv.spanClosure) t+=' ⚑ latest interval spans a market closure / data gap (clock-time speed).';
+    if(sv.spanClosure) t+=' ⚑ weekend/closure-adjusted: the single longest market-closure gap is stripped so the speed reflects trading time, not the hours the market was shut.';
     if(sv.insufficientHistory) t+=' ⚑ fewer than 5 comparable prior events.';
     return t;
   }
@@ -555,7 +556,8 @@
     var isAbs=(metric==='abs');
     var val=isAbs?(sv&&sv.effectiveSpeedPpPerHour):(sv&&sv.effectiveRelative);
     if(!sv||!sv.rankable||val==null||!isFinite(val)) return '<td class="num spd na" title="'+esc(speedReason(sv))+'">—</td>';
-    return '<td class="num spd '+relCls(sv.effectiveRelative)+'" title="'+esc(speedTip(sv))+'">'+(isAbs?fmtAbs(val):fmtRel(val))+'</td>';
+    var adj=sv.spanClosure?'<sup class="adjm" title="weekend/closure-adjusted — ranked on trading time">⚑</sup>':'';
+    return '<td class="num spd '+relCls(sv.effectiveRelative)+'" title="'+esc(speedTip(sv))+'">'+(isAbs?fmtAbs(val):fmtRel(val))+adj+'</td>';
   }
   // BoS timeframes in the lean direction (H1 required; H4 only rides along). Mirrors ranking.bosSources.
   function bosSrcs(r){
@@ -571,7 +573,7 @@
     var eff=sv.effectiveRelative, conf=sv.confirmedRelative;
     var barw=(eff==null||!isFinite(eff))?0:Math.max(2,Math.min(100,Math.round(eff/SPEED_BAR_CAP*100)));
     var warn='';
-    if(sv.spanClosure) warn='<span class="sqwarn" title="latest confirmation spans a market closure / data gap — its clock-time speed is unreliable and it is excluded from ranking">⚑ gap</span>';
+    if(sv.spanClosure) warn='<span class="sqwarn" title="latest confirmation spans a market closure (weekend / data gap) — ranked on closure-adjusted trading time, not the hours the market was shut">⚑ adj</span>';
     else if(sv.insufficientHistory) warn='<span class="sqwarn" title="fewer than 5 comparable prior events — excluded from speed ranking">⚑ thin</span>';
     return '<div class="sspeed" title="'+esc(speedTip(sv))+'. Bar = effective relative speed, capped at '+SPEED_BAR_CAP+'× typical.">'
       +'<div class="sbar"><span class="sfill '+relCls(eff)+'" style="width:'+barw+'%"></span></div>'
@@ -638,8 +640,8 @@
     // notes
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    if(mode==='abs') notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> leg'+"'"+'s <b>effective absolute speed</b> in <b>pp/hour</b> (the latest confirmed brick'+"'"+'s pp-distance ÷ its elapsed hours, slowed as the forming brick ages) — fastest absolute mover first. Speed is an <b>observed feature</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b> (no trading calendar); closure-spanning confirmations are flagged and dropped to the unranked group. Negative gaps are shown.');
-    else if(mode==='rel') notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> leg'+"'"+'s <b>effective relative speed</b> (its latest confirmed brick speed ÷ that currency'+"'"+'s own median comparable-event speed, slowed as the forming brick ages) — most unusually-fast-for-itself first. Speed is an <b>observed feature</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b>; closure-spanning confirmations are flagged and dropped to the unranked group. Negative gaps are shown.');
+    if(mode==='abs') notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> leg'+"'"+'s <b>effective absolute speed</b> in <b>pp/hour</b> (the latest confirmed brick'+"'"+'s pp-distance ÷ its elapsed hours, slowed as the forming brick ages) — fastest absolute mover first. Speed is an <b>observed feature</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b> (no trading calendar); a brick spanning a market closure (⚑) is ranked on <b>closure-adjusted trading time</b> — the weekend/data gap is stripped out. Negative gaps are shown.');
+    else if(mode==='rel') notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> leg'+"'"+'s <b>effective relative speed</b> (its latest confirmed brick speed ÷ that currency'+"'"+'s own median comparable-event speed, slowed as the forming brick ages) — most unusually-fast-for-itself first. Speed is an <b>observed feature</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b>; a brick spanning a market closure (⚑) is ranked on <b>closure-adjusted trading time</b> — the weekend/data gap is stripped out. Negative gaps are shown.');
     else if(nNeg>0) notes.push('<b class="hid">'+nNeg+' setup'+(nNeg===1?'':'s')+' with gap ≤ 0.1 log bps hidden</b> — freshly-formed (the lean has not gained ground yet) or negative (it has lost ground) since the setup formed.');
     if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H1 BoS hidden</b> by the filter.');
     if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
