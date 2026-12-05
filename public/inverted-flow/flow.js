@@ -555,10 +555,10 @@
     var adj=sv.spanClosure?'<sup class="adjm" title="weekend/closure-adjusted — ranked on trading time">⚑</sup>':'';
     return '<td class="num spd '+relCls(val)+'" title="'+esc(speedTip(sv))+'">'+fmtRel(val)+adj+'</td>';
   }
-  // BoS timeframes in the lean direction (H1 required; H4 only rides along). Mirrors ranking.bosSources.
+  // BoS timeframes in the lean direction (H4 required; H1 only rides along). Mirrors ranking.bosSources.
   function bosSrcs(r){
     var leanDir=r.leanUp?'up':'down', b=r.bos, srcs=[];
-    if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h1===leanDir){ srcs.push('H1'); if(b.h4===leanDir)srcs.push('H4'); } } else if(b[leanDir])srcs.push('BoS'); }
+    if(b){ if(typeof b==='string'){ if(b===leanDir)srcs.push('BoS'); } else if(('h1' in b)||('h4' in b)){ if(b.h4===leanDir){ srcs.push('H4'); if(b.h1===leanDir)srcs.push('H1'); } } else if(b[leanDir])srcs.push('BoS'); }
     return srcs;
   }
   // Per-currency speed block for a Compare card: a capped speed bar (same encoding on all 8 cards) +
@@ -608,11 +608,11 @@
     var wrap=document.createElement('div');wrap.className='pairrank';
     // header: title + H1-BoS filter (ordered by colour + speed + 6h movement)
     var h='<h3>Pairs ranked by colour + speed + 6h movement'
-      +'<label class="flt" title="Show only setups with an H1 (or H1+H4) break of structure in the lean direction"><input type="checkbox" id="bosOnlyChk"'+(bosOnly?' checked':'')+'> H1 BoS only</label>'
+      +'<label class="flt" title="Show only setups with an H4 (or H4+H1) break of structure in the lean direction"><input type="checkbox" id="bosOnlyChk"'+(bosOnly?' checked':'')+'> H4 BoS only</label>'
       +'</h3>';
     // notes
     var notes=[];
-    if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H1 BoS hidden</b> by the filter.');
+    if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H4 BoS hidden</b> by the filter.');
     if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
 
     // Momentum-window label: the gap Δ window is clamped to the setup start, so a setup younger than one
@@ -636,7 +636,7 @@
     var rowHtml=function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var srcs=bosSrcs(r);
-      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required; H4 only rides along with H1 — never H4 alone.">'+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H4 is required; H1 only rides along with H4 — never H1 alone.">'+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       // Badge only (no gate): has TODAY's forming daily candle broken the PREVIOUS weekday's high/low on an H1 close?
       var hb=r.h1DayBreak, hbBadge='';
       if(hb&&hb.up) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">H1 &gt; PDH ▲</span>';
@@ -670,7 +670,7 @@
         +'<td class="num mom '+momCls+'" title="'+esc(momTip)+'">'+momStr+'</td>'
         +'<td><span class="bar" style="width:'+barv+'%;background:var(--accent)"></span></td></tr>';
     };
-    if(!ranked.length){ h+='<tr><td colspan="11" class="noalign">No opposing-colour setup with a complete speed measurement'+(bosOnly?' and an H1 BoS':'')+' right now.</td></tr>'; }
+    if(!ranked.length){ h+='<tr><td colspan="11" class="noalign">No opposing-colour setup with a complete speed measurement'+(bosOnly?' and an H4 BoS':'')+' right now.</td></tr>'; }
     ranked.forEach(function(r,i){ h+=rowHtml(r,i); });
     // Unranked group: eligible opposing-colour setups whose speed is incomplete.
     if(unranked.length){

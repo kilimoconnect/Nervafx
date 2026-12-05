@@ -8,7 +8,7 @@
  * no separate schedule or secret). Emails the qualifying set — the SAME gate as the 8-Index Compare
  * list: a pair qualifies on (1) a recent trend-direction DAILY BoS (a day closed above the previous
  * day's high for a buy, below its low for a sell, within the last 7 EAT days), (2) a trend-direction
- * intraday H1 (or H1+H4) BoS, AND (3) both supporting legs' effective RELATIVE confirmation speed
+ * intraday H4 (or H4+H1) BoS, AND (3) both supporting legs' effective RELATIVE confirmation speed
  * ≥ 1.0× their own norm (fast for themselves) — to the admin-managed recipients. A send is TRIGGERED
  * when at least one qualifies for the EAT day (deduped so an unchanged list is not re-emailed every
  * tick), and the email then lists the FULL current set — so a pair that is still qualifying from an

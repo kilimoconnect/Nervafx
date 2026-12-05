@@ -27,7 +27,7 @@ const rowFor = (rows, pair) => rows.find((r) => r.pair === pair);
 // A speed-augmented alert row (what attachPairSpeed produces): the fields `alertable` reads. buyRel/
 // sellRel are each leg's effective relative speed; speedRankable + pairSpeedScore (min) follow from them.
 function augRow(o) {
-  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: 'up', h4: null }, buyRel: 1.5, sellRel: 1.2, daily: 'auto' }, o || {});
+  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: null, h4: 'up' }, buyRel: 1.5, sellRel: 1.2, daily: 'auto' }, o || {});
   const rankable = d.buyRel != null && d.sellRel != null;
   const leanUp = d.dir === 'up';
   // Daily-BoS gate (same as the compare list). 'auto' = a daily BoS in the trend direction (qualifies);
@@ -208,7 +208,7 @@ test('dirSeries carries the confirmed direction forward from each event', () => 
   assert.deepStrictEqual(dirSeries(obs, events), [null, 'up', 'up', 'down']);
 });
 
-test('alertable fires on H1 BoS + both legs fast-for-themselves (relative ≥ 1.0×), relative-desc order', () => {
+test('alertable fires on H4 BoS + both legs fast-for-themselves (relative ≥ 1.0×), relative-desc order', () => {
   const rows = [
     augRow({ pair: 'EUR_USD', gap: 50, buyRel: 1.4, sellRel: 1.1 }),   // min 1.1×
     augRow({ pair: 'AUD_USD', dir: 'up', strong: 'AUD', weak: 'USD', gap: 90, buyRel: 2.0, sellRel: 1.8 }), // min 1.8×
@@ -218,7 +218,7 @@ test('alertable fires on H1 BoS + both legs fast-for-themselves (relative ≥ 1.
   assert.strictEqual(al[0].pair, 'AUD_USD', 'ordered by relative speed desc, not gap');
   assert.ok(Math.abs(al[0].relative - 1.8) < 1e-9 && al[0].buyRel === 2.0 && al[0].sellRel === 1.8);
   assert.strictEqual(al[0].direction, 'up');
-  assert.deepStrictEqual(al[0].sources, ['H1']);
+  assert.deepStrictEqual(al[0].sources, ['H4']);
 });
 
 test('a BoS pair with a slow leg (< 1.0×) does not alert', () => {
@@ -229,21 +229,21 @@ test('a BoS pair with a slow leg (< 1.0×) does not alert', () => {
 });
 
 test('a fast pair with no qualifying BoS does not alert', () => {
-  // Fast both legs but no H1 BoS → no alert (BoS still required).
+  // Fast both legs but no H4 BoS → no alert (BoS still required).
   assert.strictEqual(alertable([augRow({ bos: null, buyRel: 2, sellRel: 2 })]).length, 0, 'no BoS → no alert');
-  // H4 alone (H1 not broken) → not a BoS → no alert even when fast.
-  assert.strictEqual(alertable([augRow({ bos: { h1: null, h4: 'up' }, buyRel: 2, sellRel: 2 })]).length, 0, 'H4-only break does not qualify');
+  // H1 alone (H4 not broken) → not a BoS → no alert even when fast.
+  assert.strictEqual(alertable([augRow({ bos: { h1: 'up', h4: null }, buyRel: 2, sellRel: 2 })]).length, 0, 'H1-only break does not qualify');
   // BoS pointing against the lean → no alert.
-  assert.strictEqual(alertable([augRow({ dir: 'up', bos: { h1: 'down', h4: null }, buyRel: 2, sellRel: 2 })]).length, 0, 'opposing BoS does not qualify');
+  assert.strictEqual(alertable([augRow({ dir: 'up', bos: { h1: null, h4: 'down' }, buyRel: 2, sellRel: 2 })]).length, 0, 'opposing BoS does not qualify');
 });
 
 test('a pair without a complete speed measurement can never alert (conservative)', () => {
-  // A leg with no relative speed → speedRankable false → excluded even with an H1 BoS.
+  // A leg with no relative speed → speedRankable false → excluded even with an H4 BoS.
   assert.strictEqual(alertable([augRow({ sellRel: null })]).length, 0, 'unrankable leg → no alert');
 });
 
 test('the daily-BoS gate also applies to the alert', () => {
-  // Fast + H1 BoS but NO daily BoS → no alert (same gate as the compare list).
+  // Fast + H4 BoS but NO daily BoS → no alert (same gate as the compare list).
   assert.strictEqual(alertable([augRow({ daily: null, buyRel: 2, sellRel: 2 })]).length, 0, 'no daily BoS → no alert');
   // Daily BoS pointing AGAINST the lean (up lean, daily broke down) → no alert.
   assert.strictEqual(alertable([augRow({ dir: 'up', daily: 'down', buyRel: 2, sellRel: 2 })]).length, 0, 'daily BoS against the trend → no alert');
@@ -252,17 +252,17 @@ test('the daily-BoS gate also applies to the alert', () => {
   assert.strictEqual(ok.length, 1, 'daily BoS in the trend direction → alerts');
   assert.strictEqual(ok[0].daily, 'up', 'daily BoS direction carried into the alert row');
   // A SHORT setup needs a daily BoS DOWN.
-  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: 'down', h4: null }, daily: 'up', buyRel: 2, sellRel: 2 })]).length, 0, 'short setup + daily up → no alert');
-  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: 'down', h4: null }, daily: 'down', buyRel: 2, sellRel: 2 })]).length, 1, 'short setup + daily down → alerts');
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'up', buyRel: 2, sellRel: 2 })]).length, 0, 'short setup + daily up → no alert');
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'down', buyRel: 2, sellRel: 2 })]).length, 1, 'short setup + daily down → alerts');
 });
 
-test('H1 alone and H1+H4 both qualify; sources names the timeframes', () => {
-  const h1 = alertable([augRow({ bos: { h1: 'up', h4: null }, buyRel: 2, sellRel: 2 })]);
-  assert.deepStrictEqual(h1[0].sources, ['H1']);
+test('H4 alone and H4+H1 both qualify; sources names the timeframes', () => {
+  const h4 = alertable([augRow({ bos: { h1: null, h4: 'up' }, buyRel: 2, sellRel: 2 })]);
+  assert.deepStrictEqual(h4[0].sources, ['H4']);
   const both = alertable([augRow({ bos: { h1: 'up', h4: 'up' }, buyRel: 2, sellRel: 2 })]);
   assert.strictEqual(both.length, 1, 'two BoS still produce a single alert');
-  assert.deepStrictEqual(both[0].sources, ['H1', 'H4']);
-  // legacy {up,down} shape with the lean direction present still satisfies the H1 requirement.
+  assert.deepStrictEqual(both[0].sources, ['H4', 'H1']);
+  // legacy {up,down} shape with the lean direction present still satisfies the H4 requirement.
   const legacy = alertable([augRow({ bos: { up: true, down: false }, buyRel: 2, sellRel: 2 })]);
   assert.deepStrictEqual(legacy[0].sources, ['BoS']);
 });
@@ -280,12 +280,12 @@ test('a custom minRelative overrides the 1.0× gate', () => {
 
 test('bosSources maps every supported bos shape to timeframe labels', () => {
   const up = { leanUp: true }, down = { leanUp: false };
-  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: 'up' } }), ['H1', 'H4']);
-  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: null } }), ['H1']);
-  assert.deepStrictEqual(bosSources({ ...down, bos: { h1: 'down', h4: null } }), ['H1']);
-  // H4 alone never qualifies — H1 is required.
-  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: null, h4: 'up' } }), []);
-  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'down', h4: 'up' } }), []);
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: 'up' } }), ['H4', 'H1']);
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: null, h4: 'up' } }), ['H4']);
+  assert.deepStrictEqual(bosSources({ ...down, bos: { h1: null, h4: 'down' } }), ['H4']);
+  // H1 alone never qualifies — H4 is required.
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: null } }), []);
+  assert.deepStrictEqual(bosSources({ ...up, bos: { h1: 'up', h4: 'down' } }), []);
   assert.deepStrictEqual(bosSources({ ...up, bos: 'up' }), ['BoS']);        // legacy scalar
   assert.deepStrictEqual(bosSources({ ...up, bos: { up: true, down: false } }), ['BoS']); // legacy {up,down}
   assert.deepStrictEqual(bosSources({ ...up, bos: null }), []);
@@ -344,19 +344,19 @@ test('participationSeries requireForming: a pair counts only on bars where both 
 
 test('participationSeries weights a qualifying pair ×bosBoost when its BoS matches the lean', () => {
   // At i=2 both EUR_USD and GBP_USD qualify. Give EUR_USD an up-BoS at i=2 only.
-  const bosByBar = { EUR_USD: [null, null, { h1: 'up', h4: null }] };
+  const bosByBar = { EUR_USD: [null, null, { h1: null, h4: 'up' }] };
   const ser = participationSeries(PART_S, PMIN, { bosByBar, bosBoost: 2 });
   assert.ok(Math.abs(ser[2].sum - (2 * GAP_EUR2 + GAP_GBP2)) < 1e-9, 'boosted sum = gEUR×2 + gGBP');
   assert.strictEqual(ser[2].count, 2);
   assert.strictEqual(ser[2].bos, 1, 'one pair in BoS at this bar');
   // A BoS pointing the WRONG way (against the up lean) does not boost and is not counted.
-  const wrong = participationSeries(PART_S, PMIN, { bosByBar: { EUR_USD: [null, null, { h1: 'down', h4: null }] }, bosBoost: 2 });
+  const wrong = participationSeries(PART_S, PMIN, { bosByBar: { EUR_USD: [null, null, { h1: null, h4: 'down' }] }, bosBoost: 2 });
   assert.ok(Math.abs(wrong[2].sum - (GAP_EUR2 + GAP_GBP2)) < 1e-9, 'opposing BoS → no boost');
   assert.strictEqual(wrong[2].bos, 0);
-  // H4 alone (H1 absent) is NOT a BoS → no boost, not counted.
-  const h4only = participationSeries(PART_S, PMIN, { bosByBar: { EUR_USD: [null, null, { h1: null, h4: 'up' }] }, bosBoost: 2 });
-  assert.ok(Math.abs(h4only[2].sum - (GAP_EUR2 + GAP_GBP2)) < 1e-9, 'H4-only → no boost');
-  assert.strictEqual(h4only[2].bos, 0);
+  // H1 alone (H4 absent) is NOT a BoS → no boost, not counted.
+  const h1only = participationSeries(PART_S, PMIN, { bosByBar: { EUR_USD: [null, null, { h1: 'up', h4: null }] }, bosBoost: 2 });
+  assert.ok(Math.abs(h1only[2].sum - (GAP_EUR2 + GAP_GBP2)) < 1e-9, 'H1-only → no boost');
+  assert.strictEqual(h1only[2].bos, 0);
   // Default boost is ×2 when opts omitted entirely → same as the explicit case with no bosByBar: no boost.
   const plain = participationSeries(PART_S, PMIN);
   assert.ok(Math.abs(plain[2].sum - (GAP_EUR2 + GAP_GBP2)) < 1e-9);
@@ -365,7 +365,7 @@ test('participationSeries weights a qualifying pair ×bosBoost when its BoS matc
 
 test('participationSeries requireBos: only pairs with a lean-direction BoS add to the sum', () => {
   // Only EUR_USD has an up BoS at i=2. GBP_USD qualifies on gap but has NO BoS.
-  const bosByBar = { EUR_USD: [null, null, { h1: 'up', h4: null }] };
+  const bosByBar = { EUR_USD: [null, null, { h1: null, h4: 'up' }] };
   const ser = participationSeries(PART_S, PMIN, { bosByBar, requireBos: true });
   // requireBos → GBP_USD excluded; sum = gEUR only (NO ×boost), count 1, bos 1.
   assert.ok(Math.abs(ser[2].sum - GAP_EUR2) < 1e-9, 'only the BoS pair contributes, un-boosted');
@@ -382,7 +382,7 @@ test('participationSeries requireBos: only pairs with a lean-direction BoS add t
 });
 
 test('participationSeries collectPairs: each point lists its contributing pairs gap-desc', () => {
-  const bosByBar = { EUR_USD: [null, null, { h1: 'up', h4: null }], GBP_USD: [null, null, { h1: 'up', h4: null }] };
+  const bosByBar = { EUR_USD: [null, null, { h1: null, h4: 'up' }], GBP_USD: [null, null, { h1: null, h4: 'up' }] };
   const ser = participationSeries(PART_S, PMIN, { bosByBar, requireBos: true, collectPairs: true });
   assert.ok(Array.isArray(ser[2].pairs), 'pairs array attached');
   assert.deepStrictEqual(ser[2].pairs.map((x) => x.pair), ['EUR_USD', 'GBP_USD'], 'gap-desc order');

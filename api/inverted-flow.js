@@ -60,8 +60,8 @@ function structureDir(candles) {
 
 // H1 break of structure over the PRIOR 2 H1 candles: the latest completed H1 close breaks above the
 // max high / below the min low of the two preceding H1 candles. Returns 'up' | 'down' | null. The same
-// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source. H1 is required to qualify; H4
-// only rides along with H1 (ranking.js bosSources), so an H4-only break never counts as a BoS.
+// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source. H4 is required to qualify; H1
+// only rides along with H4 (ranking.js bosSources), so an H1-only break never counts as a BoS.
 const BOS_H1_PRIOR = 2;
 function bosDirH1Prior2(candles) {
   if (!candles || candles.length < BOS_H1_PRIOR + 1) return null;
@@ -576,7 +576,7 @@ module.exports = async function handler(req, res) {
     if (view === 'participation') {
       // Market participation = the SUM of the gap-since-setup across every currently-qualifying pair
       // that is in BREAK OF STRUCTURE in its setup direction (active opposing-currency setup, POSITIVE
-      // gap, AND a trend-direction BoS — H1 alone or H1+H4, never H4 alone). A pair with NO BoS adds
+      // gap, AND a trend-direction BoS — H4 alone or H4+H1, never H1 alone). A pair with NO BoS adds
       // nothing. It is ZERO when no BoS pair qualifies, and rises as more BoS pairs set up and their
       // gaps widen. Reuses the compare engine; trailing display window (?days, cap 14).
       const cd = await computeCompareData(sb, { view: 'participation' }, asOfMs);
@@ -610,8 +610,8 @@ module.exports = async function handler(req, res) {
         .map((r) => {
           const leanDir = r.leanUp ? 'up' : 'down';
           const b = r.bos || {};
-          // BoS requires H1: H1 alone, or H1+H4 — never H4 on its own.
-          const sources = []; if (b.h1 === leanDir) { sources.push('H1'); if (b.h4 === leanDir) sources.push('H4'); }
+          // BoS requires H4: H4 alone, or H4+H1 — never H1 on its own.
+          const sources = []; if (b.h4 === leanDir) { sources.push('H4'); if (b.h1 === leanDir) sources.push('H1'); }
           return { pair: r.pair, strong: r.strong, weak: r.weak, leanUp: r.leanUp, gap: r.gap, bos: sources.length > 0, bosSources: sources };
         })
         .filter((c) => c.bos);   // no BoS → not part of the sum, so not a contributor

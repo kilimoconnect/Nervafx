@@ -4,7 +4,7 @@
  * Shared pair-ranking + alert-trigger logic for the Inverted Flow compare view.
  *
  * Single source of truth for which pairs have an active "opposing-currency" setup and its signed gap,
- * and for the ⚡ alert set (an H1, or H1+H4, BoS in the lean direction — never H4 alone — AND both legs'
+ * and for the alert set (an H4, or H4+H1, BoS in the lean direction — never H1 alone — AND both legs'
  * effective RELATIVE confirmation speed ≥ 1.0× their own norm). Both the frontend renderer and the
  * email-alert cron consume the rows produced here, so the logic lives in one place.
  *
@@ -205,8 +205,8 @@ function participationSeries(series, gapMin, opts) {
       const gap = gapBps(gs.pp, rs.pp, startIdx, i);   // log-bps relative return since setup start
       if (gap > gapMin) {
         const bb = pairBos ? pairBos[i] : null;
-        // BoS requires H1 (H1 alone, or H1+H4) — an H4-only break does not count.
-        const hasB = !!(bb && bb.h1 === curLean);
+        // BoS requires H4 (H4 alone, or H4+H1) — an H1-only break does not count.
+        const hasB = !!(bb && bb.h4 === curLean);
         // requireBos: no trend-direction BoS → this pair adds NOTHING to participation at this bar.
         if (!(requireBos && !hasB)) {
           let w = 1;
@@ -279,25 +279,25 @@ function isAligned(r) {
   return (r.struct === 'up' || r.struct === 'down') && ((r.struct === 'up') === r.leanUp);
 }
 
-// The timeframes whose BoS counts in the lean direction. H1 is REQUIRED: a BoS is either H1 alone
-// (['H1']) or H1 together with H4 (['H1','H4']) — H4 on its own never qualifies. So an H4-only break
-// (H1 not broken, or broken the other way) yields []. `r.bos` is normally {h1,h4}; legacy {up,down}
-// and a scalar direction map to ['BoS'] (timeframe unknown, treated as satisfying the H1 requirement).
+// The timeframes whose BoS counts in the lean direction. H4 is REQUIRED: a BoS is either H4 alone
+// (['H4']) or H4 together with H1 (['H4','H1']) — H1 on its own never qualifies. So an H1-only break
+// (H4 not broken, or broken the other way) yields []. `r.bos` is normally {h1,h4}; legacy {up,down}
+// and a scalar direction map to ['BoS'] (timeframe unknown, treated as satisfying the H4 requirement).
 function bosSources(r) {
   const want = r.leanUp ? 'up' : 'down';
   const b = r.bos, out = [];
   if (!b) return out;
   if (typeof b === 'string') { if (b === want) out.push('BoS'); return out; }
   if ('h1' in b || 'h4' in b) {
-    if (b.h1 === want) { out.push('H1'); if (b.h4 === want) out.push('H4'); }   // H4 only rides along with H1
+    if (b.h4 === want) { out.push('H4'); if (b.h1 === want) out.push('H1'); }   // H1 only rides along with H4
     return out;
   }
   if (b[want]) out.push('BoS');   // legacy {up,down} — timeframe unknown
   return out;
 }
 
-// A break of structure fired in the lean direction. H1 is required — H1 alone, or H1+H4 together;
-// an H4-only break does not count. Both timeframes together is still one qualifying BoS, not two.
+// A break of structure fired in the lean direction. H4 is required — H4 alone, or H4+H1 together;
+// an H1-only break does not count. Both timeframes together is still one qualifying BoS, not two.
 function hasBos(r) {
   return bosSources(r).length > 0;
 }
@@ -331,8 +331,8 @@ function dailyBosQualifies(r) {
   return !!r && r.dailyBosQualifies === true;
 }
 
-// The alert trigger set: active-setup pairs that have a trend-direction intraday BoS (H1, or H1+H4 — never
-// H4 alone) AND a recent trend-direction DAILY BoS (the compare-list gate) AND whose confirmation speed
+// The alert trigger set: active-setup pairs that have a trend-direction intraday BoS (H4, or H4+H1 — never
+// H1 alone) AND a recent trend-direction DAILY BoS (the compare-list gate) AND whose confirmation speed
 // qualifies — both legs' effective RELATIVE speed ≥ ALERT_MIN_RELATIVE (fast for themselves). The gap no
 // longer gates (it is reported for context, sign and size included). `rows` must be the SPEED-AUGMENTED
 // rows (attachPairSpeed output) so each carries pairSpeedScore / buySpeed / sellSpeed / dailyBos(Qualifies).
