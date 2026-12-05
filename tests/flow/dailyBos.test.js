@@ -75,6 +75,36 @@ test('the most recent break is returned even if an older opposite break exists',
   assert.strictEqual(b.barsAgo, 0);
 });
 
+test('weekends are excluded: a Monday move does not spuriously break the thin Saturday candle', () => {
+  // Real-world shape (GBP/AUD, 27–30 Nov 2026). MON = 2026-11-30 (Monday).
+  const THU = MON - 4 * DAY, FRI = MON - 3 * DAY, SAT = MON - 2 * DAY;   // Thu 26th, Fri 27th, Sat 28th
+  const thu = dayCandles(THU, { open: 1.980, high: 1.981, low: 1.9706, close: 1.9753 });
+  // Friday CLOSES 1.9699, BELOW Thursday's low 1.9706 → the real down break (sell).
+  const fri = dayCandles(FRI, { open: 1.9753, high: 1.9770, low: 1.9645, close: 1.9699 });
+  // Thin Saturday tail — a tiny range just above Friday's close (the Friday-session spillover).
+  const sat = dayCandles(SAT, { open: 1.9699, high: 1.9707, low: 1.9694, close: 1.9703 });
+  // Monday CLOSES 1.9755 — ABOVE the thin Saturday high 1.9707 (that WOULD be a spurious up break if the
+  // Saturday candle counted) but WITHIN Friday's range (1.9645–1.9770), so no real Monday break.
+  const mon = dayCandles(MON, { open: 1.9700, high: 1.9778, low: 1.9685, close: 1.9755 });
+  const b = dailyBos(thu.concat(fri, sat, mon), MON + 2 * DAY, { lookback: 7, intMs: M15 });
+  assert.ok(b && b.dir === 'down', 'the most recent WEEKDAY BoS is Friday down, not a spurious Monday up');
+  assert.strictEqual(b.barsAgo, 1, 'Friday is one weekday candle before Monday (Saturday is dropped)');
+});
+
+test('Saturday and Sunday EAT days never appear as daily candles', () => {
+  const FRI = MON - 3 * DAY, SAT = MON - 2 * DAY, SUN = MON - DAY;
+  const candles = [].concat(
+    dayCandles(FRI, { open: 1.10, high: 1.11, low: 1.09, close: 1.10 }),
+    dayCandles(SAT, { open: 1.10, high: 1.12, low: 1.08, close: 1.11 }),   // would-be weekend candle
+    dayCandles(SUN, { open: 1.11, high: 1.13, low: 1.07, close: 1.12 }),   // would-be weekend candle
+    dayCandles(MON, { open: 1.12, high: 1.125, low: 1.10, close: 1.12 }),
+  );
+  const days = dailyCandles(candles, MON + 2 * DAY, M15);
+  const weekdays = days.map((d) => new Date(d.dayMs + EAT).getUTCDay());
+  assert.ok(weekdays.every((w) => w !== 0 && w !== 6), 'no Sat(6)/Sun(0) candles');
+  assert.strictEqual(days.length, 2, 'only Friday and Monday survive');
+});
+
 test('a break older than the lookback window is not used', () => {
   // Up break on day 1, then many inside days; lookback 3 should not reach back to day 1.
   const days = [dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.10 }),

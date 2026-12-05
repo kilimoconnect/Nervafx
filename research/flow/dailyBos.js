@@ -9,24 +9,32 @@
  *   BoS down = a day CLOSED BELOW the PREVIOUS day's LOW    → a sell / !leanUp pair
  *
  * ── Daily candle definition ────────────────────────────────────────────────────────────────────────
- * One daily candle per EAT calendar day (00:00 → 24:00 EAT, i.e. UTC+3), aggregated from finer candles
- * (M15): open = first, high = max, low = min, close = the LATEST close of the day. The current EAT day is
- * included as a FORMING daily candle (its close = the latest price so far, flagged forming:true) so the
- * gate reflects a break that has already happened TODAY — "recent" — rather than waiting for the daily
- * close. Only finer candles that have CLOSED at/before the cutoff are used (no look-ahead).
+ * One daily candle per EAT WEEKDAY (00:00 → 24:00 EAT, i.e. UTC+3), aggregated from finer candles (M15):
+ * open = first, high = max, low = min, close = the LATEST close of the day. The current EAT day is included
+ * as a FORMING daily candle (its close = the latest price so far, flagged forming:true) so the gate
+ * reflects a break that has already happened TODAY — "recent" — rather than waiting for the daily close.
+ * Only finer candles that have CLOSED at/before the cutoff are used (no look-ahead).
+ *
+ * WEEKENDS ARE EXCLUDED — Saturday and Sunday EAT days are dropped. FX closes Fri 22:00 UTC (= Sat 01:00
+ * EAT) and reopens Sun 22:00 UTC (= Mon 01:00 EAT), so an EAT "Saturday" is only the thin 1-hour tail of
+ * Friday's session and an EAT "Sunday" has no trading at all. Keeping them made Monday's "previous day" the
+ * thin Saturday candle, and a Monday move almost always breaks that tiny range → a spurious daily BoS that
+ * masked Friday's real break. With weekends dropped, Monday's previous day is Friday (the trading day).
  *
  * ── Window & "recent" ──────────────────────────────────────────────────────────────────────────────
- * The last `lookback` daily candles (default 7) are scanned from newest to oldest; each is tested for a
- * BoS against its own IMMEDIATELY PRECEDING daily candle, and the FIRST (most recent) BoS found is used.
- * `barsAgo` = 0 means the break is on the latest (forming) day. No BoS in the window → null → not listed.
- *
- * Weekend note: EAT calendar days follow the clock, so the thin Saturday-morning tail of Friday's session
- * is its own daily candle and Sunday has none; the "previous day" is simply the preceding EAT day that has
- * candles. This is the literal 00:00–24:00 EAT rule as specified.
+ * The last `lookback` WEEKDAY daily candles (default 7) are scanned from newest to oldest; each is tested
+ * for a BoS against its own IMMEDIATELY PRECEDING weekday candle, and the FIRST (most recent) BoS found is
+ * used. `barsAgo` = 0 means the break is on the latest (forming) day. No BoS → null → not listed.
  */
 
-const { dayStart } = require('../comparison/periods');   // EAT-midnight start of the EAT day containing ms
+const { dayStart, EAT_OFFSET_MS } = require('../comparison/periods');   // EAT-midnight start + UTC+3 offset
 const DAY_MS = 86400000;
+
+// Is the EAT day beginning at dayMs (a UTC ms of EAT midnight) a weekend (Sat/Sun) in EAT?
+function isEatWeekend(dayMs) {
+  const dow = new Date(dayMs + EAT_OFFSET_MS).getUTCDay();   // 0 = Sunday … 6 = Saturday, in EAT
+  return dow === 0 || dow === 6;
+}
 
 /**
  * Aggregate ascending finer candles ({ openMs, open, high, low, close }) into EAT daily candles.
@@ -40,6 +48,7 @@ function dailyCandles(candles, cutoffMs, intMs) {
     if (!isFinite(c.close)) return;
     if ((c.openMs + intMs) > cutoffMs) return;        // not yet closed at the cutoff — exclude
     const dayMs = dayStart(c.openMs);
+    if (isEatWeekend(dayMs)) return;                   // Sat/Sun EAT — not a trading day; skip
     let d = byDay.get(dayMs);
     if (!d) { byDay.set(dayMs, { dayMs, open: c.open, high: c.high, low: c.low, close: c.close, lastMs: c.openMs }); return; }
     if (c.high > d.high) d.high = c.high;
