@@ -614,7 +614,7 @@
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
     notes.push('Ordered by <b>relative speed × favourable movement</b>: the <b>slower</b> leg'+"'"+'s <b>effective relative speed</b> (its latest confirmed brick speed ÷ that currency'+"'"+'s own median comparable-event speed, slowed as the forming brick ages — most unusually-fast-for-itself first), <b>lifted by the pair'+"'"+'s favourable 6-hour price move</b> (its own real candles, close vs close 6h earlier). So a fast pair that is also <b>travelling</b> outranks a fast-but-stuck one; a move <b>against</b> the setup gives no lift. Speed and movement are <b>observed features</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b>; a brick spanning a market closure (⚑) is ranked on <b>closure-adjusted trading time</b>. The signed gap and its momentum are shown as context.');
-    if(ps&&ps.dailyGateOn&&ps.dailyBosHidden>0) notes.push('<b class="hid">'+ps.dailyBosHidden+' setup'+(ps.dailyBosHidden===1?'':'s')+' without a recent daily BoS hidden</b> — to list, a pair needs a daily <b>break of structure</b> in the trend direction within the last 7 EAT days (00:00–24:00 EAT): a day <b>closing above the previous day'+"'"+'s high</b> (buy) or <b>below its low</b> (sell), most-recent break used.');
+    if(ps&&ps.dailyGateOn&&ps.dailyBosHidden>0) notes.push('<b class="hid">'+ps.dailyBosHidden+' setup'+(ps.dailyBosHidden===1?'':'s')+' without a daily BoS in the trend direction hidden</b> — to list, a pair needs a recent daily <b>break of structure</b> in the trend direction (last 7 EAT weekdays): an <b>H1 close above the previous day'+"'"+'s high</b> (buy) or <b>below the previous day'+"'"+'s low</b> (sell), most-recent break used.');
     if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H1 BoS hidden</b> by the filter.');
     if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
 
@@ -640,9 +640,6 @@
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var srcs=bosSrcs(r);
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required; H4 only rides along with H1 — never H4 alone.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
-      var dbos=r.dailyBos;
-      var dWhen=dbos?(dbos.barsAgo===0?(dbos.forming?'today (forming)':'today'):(dbos.barsAgo+'d ago')):'';
-      var dBadge=dbos?(' <span class="bos '+(dbos.dir==='up'?'up':'dn')+'" title="Daily break of structure '+(dbos.dir==='up'?'▲ — a day closed ABOVE the previous day high ('+Number(dbos.close).toFixed(5)+' > '+Number(dbos.prevHigh).toFixed(5)+')':'▼ — a day closed BELOW the previous day low ('+Number(dbos.close).toFixed(5)+' < '+Number(dbos.prevLow).toFixed(5)+')')+', '+dWhen+'. The gate that lists this pair.">📅 D-BoS '+(dbos.dir==='up'?'▲':'▼')+'</span>'):'';
       var d2=(r.gapDelta==null)?null:Number(r.gapDelta);
       var win=momWinMs(r), winS=momWinStr(win), young=(win<IMPROVE_WIN_MS-1000);
       var improving=(d2!=null&&d2>=IMPROVE_MIN);
@@ -664,7 +661,7 @@
         moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+dBadge+bosBadge+impBadge+'</td>'
+        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+impBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
         +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+moveCell

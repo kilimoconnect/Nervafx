@@ -1,19 +1,25 @@
 'use strict';
 
 /**
- * Daily break-of-structure (BoS) gate for the 8-Index Compare pair list.
+ * Daily break-of-structure (BoS) GATE for the 8-Index Compare pair list (and the BoS email alert).
  *
- * A pair qualifies for the compare list ONLY if, within the last `lookback` EAT daily candles, the MOST
- * RECENT daily BoS is in the pair's trend (lean) direction:
- *   BoS up   = a day CLOSED ABOVE the PREVIOUS day's HIGH   → a buy / leanUp pair
- *   BoS down = a day CLOSED BELOW the PREVIOUS day's LOW    → a sell / !leanUp pair
+ * A pair qualifies ONLY if, within the last `lookback` EAT weekday candles, the MOST RECENT daily BoS is in
+ * the pair's trend (lean) direction:
+ *   BoS up   = an H1 candle CLOSED ABOVE the PREVIOUS weekday's HIGH   → a buy / leanUp pair
+ *   BoS down = an H1 candle CLOSED BELOW the PREVIOUS weekday's LOW    → a sell / !leanUp pair
+ * No BoS in the window, or one the wrong way, and the pair is not listed (and does not alert).
+ *
+ * ── Detection uses H1 CLOSES ───────────────────────────────────────────────────────────────────────
+ * The break is an H1 close beyond the previous weekday's high/low — not the final daily close — so an
+ * intraday break is caught as soon as an H1 bar closes through the level (and stays flagged even if price
+ * later retraces: structure has broken). Per EAT weekday we track the HIGHEST and LOWEST H1 close
+ * (maxClose / minClose); day d breaks up if maxClose(d) > high(d−1), down if minClose(d) < low(d−1).
  *
  * ── Daily candle definition ────────────────────────────────────────────────────────────────────────
- * One daily candle per EAT WEEKDAY (00:00 → 24:00 EAT, i.e. UTC+3), aggregated from finer candles (M15):
- * open = first, high = max, low = min, close = the LATEST close of the day. The current EAT day is included
- * as a FORMING daily candle (its close = the latest price so far, flagged forming:true) so the gate
- * reflects a break that has already happened TODAY — "recent" — rather than waiting for the daily close.
- * Only finer candles that have CLOSED at/before the cutoff are used (no look-ahead).
+ * One daily candle per EAT WEEKDAY (00:00 → 24:00 EAT, i.e. UTC+3), aggregated from H1 candles: high = max,
+ * low = min, maxClose/minClose = the extreme H1 closes. The current EAT day is included as a FORMING daily
+ * candle (flagged forming:true) so a break that has already happened TODAY counts — "recent" — rather than
+ * waiting for the daily close. Only H1 candles that have CLOSED at/before the cutoff are used (no look-ahead).
  *
  * WEEKENDS ARE EXCLUDED — Saturday and Sunday EAT days are dropped. FX closes Fri 22:00 UTC (= Sat 01:00
  * EAT) and reopens Sun 22:00 UTC (= Mon 01:00 EAT), so an EAT "Saturday" is only the thin 1-hour tail of
@@ -37,10 +43,11 @@ function isEatWeekend(dayMs) {
 }
 
 /**
- * Aggregate ascending finer candles ({ openMs, open, high, low, close }) into EAT daily candles.
+ * Aggregate ascending candles ({ openMs, open, high, low, close }) into EAT WEEKDAY daily candles. Intended
+ * for H1 candles — maxClose/minClose are the extreme H1 CLOSES of the day, used to detect an intraday break.
  *   cutoffMs  only candles CLOSED (openMs + intMs) at/before this are used.
- *   intMs     finer-candle interval (M15 = 900000). A candle belongs to the EAT day of its open.
- * Returns ascending [{ dayMs, open, high, low, close, forming }]; the last may be a forming (partial) day.
+ *   intMs     candle interval (H1 = 3600000). A candle belongs to the EAT day of its open.
+ * Returns ascending [{ dayMs, open, high, low, close, maxClose, minClose, forming }]; the last may be forming.
  */
 function dailyCandles(candles, cutoffMs, intMs) {
   const byDay = new Map();
@@ -50,9 +57,11 @@ function dailyCandles(candles, cutoffMs, intMs) {
     const dayMs = dayStart(c.openMs);
     if (isEatWeekend(dayMs)) return;                   // Sat/Sun EAT — not a trading day; skip
     let d = byDay.get(dayMs);
-    if (!d) { byDay.set(dayMs, { dayMs, open: c.open, high: c.high, low: c.low, close: c.close, lastMs: c.openMs }); return; }
+    if (!d) { byDay.set(dayMs, { dayMs, open: c.open, high: c.high, low: c.low, close: c.close, maxClose: c.close, minClose: c.close, lastMs: c.openMs }); return; }
     if (c.high > d.high) d.high = c.high;
     if (c.low < d.low) d.low = c.low;
+    if (c.close > d.maxClose) d.maxClose = c.close;   // highest H1 close of the day
+    if (c.close < d.minClose) d.minClose = c.close;   // lowest H1 close of the day
     if (c.openMs >= d.lastMs) { d.close = c.close; d.lastMs = c.openMs; }   // latest close wins
   });
   const days = [...byDay.values()].sort((a, b) => a.dayMs - b.dayMs);
@@ -62,23 +71,25 @@ function dailyCandles(candles, cutoffMs, intMs) {
 }
 
 /**
- * The most recent daily BoS within the last `lookback` EAT daily candles, or null.
- *   opts.lookback  how many daily candles to scan (default 7).
- *   opts.intMs     finer-candle interval (default M15 = 900000).
+ * The most recent daily BoS within the last `lookback` EAT weekday candles, or null. The break is an H1
+ * CLOSE beyond the previous weekday's high/low: day d breaks up if its highest H1 close exceeds day (d−1)'s
+ * high, down if its lowest H1 close is below day (d−1)'s low.
+ *   opts.lookback  how many weekday candles to scan (default 7).
+ *   opts.intMs     candle interval (default H1 = 3600000).
  * Returns { dir:'up'|'down', dayMs, close, prevHigh, prevLow, barsAgo, forming } or null.
  */
 function dailyBos(candles, cutoffMs, opts) {
   const o = opts || {};
   const lookback = o.lookback || 7;
-  const intMs = o.intMs || 900000;
+  const intMs = o.intMs || 3600000;
   const days = dailyCandles(candles, cutoffMs, intMs);
   if (days.length < 2) return null;
   const last = days.length - 1;
   const start = Math.max(1, days.length - lookback);    // test days [start .. last], each vs its predecessor
   for (let i = last; i >= start; i--) {
     const cur = days[i], prev = days[i - 1];
-    if (cur.close > prev.high) return { dir: 'up', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
-    if (cur.close < prev.low) return { dir: 'down', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
+    if (cur.maxClose > prev.high) return { dir: 'up', dayMs: cur.dayMs, close: cur.maxClose, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
+    if (cur.minClose < prev.low) return { dir: 'down', dayMs: cur.dayMs, close: cur.minClose, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
   }
   return null;
 }
