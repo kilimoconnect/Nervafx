@@ -5,12 +5,14 @@
  *
  * Shared by api/cron-bos-alerts.js (standalone endpoint, for dry runs) and the scheduled pipeline
  * (src/updater.js, run by the GitHub Action every ~15 min — fires on the trigger that already runs,
- * no separate schedule or secret). Emails the qualifying set — a pair qualifies on a trend-direction
- * H1 (or H1+H4) BoS AND both supporting legs' effective RELATIVE confirmation speed ≥ 1.0× their own
- * norm (fast for themselves) — to the admin-managed recipients. A send is TRIGGERED when at least one
- * qualifies for the EAT day (deduped so an unchanged list is not re-emailed every tick), and the email
- * then lists the FULL current set — so a pair that is still qualifying from an earlier alert rides
- * along whenever a new pair joins it.
+ * no separate schedule or secret). Emails the qualifying set — the SAME gate as the 8-Index Compare
+ * list: a pair qualifies on (1) a recent trend-direction DAILY BoS (a day closed above the previous
+ * day's high for a buy, below its low for a sell, within the last 7 EAT days), (2) a trend-direction
+ * intraday H1 (or H1+H4) BoS, AND (3) both supporting legs' effective RELATIVE confirmation speed
+ * ≥ 1.0× their own norm (fast for themselves) — to the admin-managed recipients. A send is TRIGGERED
+ * when at least one qualifies for the EAT day (deduped so an unchanged list is not re-emailed every
+ * tick), and the email then lists the FULL current set — so a pair that is still qualifying from an
+ * earlier alert rides along whenever a new pair joins it.
  *
  * Research/notification only — no orders, no buy/sell signal, no profitability claim.
  */

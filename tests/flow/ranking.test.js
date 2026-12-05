@@ -27,15 +27,21 @@ const rowFor = (rows, pair) => rows.find((r) => r.pair === pair);
 // A speed-augmented alert row (what attachPairSpeed produces): the fields `alertable` reads. buyRel/
 // sellRel are each leg's effective relative speed; speedRankable + pairSpeedScore (min) follow from them.
 function augRow(o) {
-  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: 'up', h4: null }, buyRel: 1.5, sellRel: 1.2 }, o || {});
+  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: 'up', h4: null }, buyRel: 1.5, sellRel: 1.2, daily: 'auto' }, o || {});
   const rankable = d.buyRel != null && d.sellRel != null;
+  const leanUp = d.dir === 'up';
+  // Daily-BoS gate (same as the compare list). 'auto' = a daily BoS in the trend direction (qualifies);
+  // pass daily:'up'/'down' for a specific direction, or daily:null for no daily BoS.
+  const dailyDir = (d.daily === 'auto') ? (leanUp ? 'up' : 'down') : d.daily;
+  const dailyBos = dailyDir ? { dir: dailyDir, barsAgo: 0, forming: true } : null;
   return {
-    pair: d.pair, dir: d.dir, leanUp: d.dir === 'up', strong: d.strong, weak: d.weak,
+    pair: d.pair, dir: d.dir, leanUp, strong: d.strong, weak: d.weak,
     gap: d.gap, gapDelta: d.gapDelta, bos: d.bos,
     buySpeed: { rankable: d.buyRel != null, effectiveRelative: d.buyRel },
     sellSpeed: { rankable: d.sellRel != null, effectiveRelative: d.sellRel },
     pairSpeedScore: rankable ? Math.min(d.buyRel, d.sellRel) : null,
     speedRankable: rankable,
+    dailyBos, dailyBosQualifies: !!dailyBos && dailyBos.dir === (leanUp ? 'up' : 'down'),
   };
 }
 
@@ -234,6 +240,20 @@ test('a fast pair with no qualifying BoS does not alert', () => {
 test('a pair without a complete speed measurement can never alert (conservative)', () => {
   // A leg with no relative speed → speedRankable false → excluded even with an H1 BoS.
   assert.strictEqual(alertable([augRow({ sellRel: null })]).length, 0, 'unrankable leg → no alert');
+});
+
+test('the daily-BoS gate also applies to the alert', () => {
+  // Fast + H1 BoS but NO daily BoS → no alert (same gate as the compare list).
+  assert.strictEqual(alertable([augRow({ daily: null, buyRel: 2, sellRel: 2 })]).length, 0, 'no daily BoS → no alert');
+  // Daily BoS pointing AGAINST the lean (up lean, daily broke down) → no alert.
+  assert.strictEqual(alertable([augRow({ dir: 'up', daily: 'down', buyRel: 2, sellRel: 2 })]).length, 0, 'daily BoS against the trend → no alert');
+  // Daily BoS in the trend direction → alerts, and the direction is carried through.
+  const ok = alertable([augRow({ dir: 'up', daily: 'up', buyRel: 2, sellRel: 2 })]);
+  assert.strictEqual(ok.length, 1, 'daily BoS in the trend direction → alerts');
+  assert.strictEqual(ok[0].daily, 'up', 'daily BoS direction carried into the alert row');
+  // A SHORT setup needs a daily BoS DOWN.
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: 'down', h4: null }, daily: 'up', buyRel: 2, sellRel: 2 })]).length, 0, 'short setup + daily up → no alert');
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: 'down', h4: null }, daily: 'down', buyRel: 2, sellRel: 2 })]).length, 1, 'short setup + daily down → alerts');
 });
 
 test('H1 alone and H1+H4 both qualify; sources names the timeframes', () => {

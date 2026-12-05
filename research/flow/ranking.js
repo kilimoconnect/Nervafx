@@ -323,24 +323,35 @@ function speedQualifies(r, minRel) {
   return !!r && r.speedRankable === true && r.pairSpeedScore != null && isFinite(r.pairSpeedScore) && r.pairSpeedScore >= m;
 }
 
-// The alert trigger set: active-setup pairs that have a trend-direction BoS (H1, or H1+H4 — never H4
-// alone) AND whose confirmation speed qualifies — both legs' effective RELATIVE speed ≥ ALERT_MIN_RELATIVE
-// (fast for themselves). The gap no longer gates (it is reported for context, sign and size included).
-// `rows` must be the SPEED-AUGMENTED rows (attachPairSpeed output) so each carries pairSpeedScore /
-// buySpeed / sellSpeed. ONE row per pair; `sources` names the BoS timeframes, `relative` is the pair
-// score (slower leg), `buyRel`/`sellRel` the per-leg effective relative speeds. Ordered by relative
-// speed desc (fastest-for-themselves first), then gap desc, then pair name (deterministic).
+// The DAILY break-of-structure gate (same gate as the 8-Index Compare list): the pair's most recent daily
+// BoS, within the last 7 EAT daily candles, must be in the trend direction (up for a buy, down for a sell)
+// — a day that CLOSED above the previous day's high (buy) or below its low (sell). attachPairSpeed attaches
+// `dailyBosQualifies`; a row without it (never set, e.g. an un-augmented fallback row) does NOT qualify.
+function dailyBosQualifies(r) {
+  return !!r && r.dailyBosQualifies === true;
+}
+
+// The alert trigger set: active-setup pairs that have a trend-direction intraday BoS (H1, or H1+H4 — never
+// H4 alone) AND a recent trend-direction DAILY BoS (the compare-list gate) AND whose confirmation speed
+// qualifies — both legs' effective RELATIVE speed ≥ ALERT_MIN_RELATIVE (fast for themselves). The gap no
+// longer gates (it is reported for context, sign and size included). `rows` must be the SPEED-AUGMENTED
+// rows (attachPairSpeed output) so each carries pairSpeedScore / buySpeed / sellSpeed / dailyBos(Qualifies).
+// ONE row per pair; `sources` names the intraday BoS timeframes, `daily` the daily BoS direction, `relative`
+// is the pair score (slower leg), `buyRel`/`sellRel` the per-leg effective relative speeds. Ordered by
+// relative speed desc (fastest-for-themselves first), then gap desc, then pair name (deterministic).
 //   opts.minRelative  override the ≥1.0× gate (default ALERT_MIN_RELATIVE).
-// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, relative, buyRel, sellRel }].
+// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, daily, dailyBarsAgo, relative, buyRel, sellRel }].
 function alertable(rows, opts) {
   opts = opts || {};
   const minRel = (opts.minRelative != null) ? opts.minRelative : ALERT_MIN_RELATIVE;
   return (rows || [])
-    .filter((r) => hasBos(r) && speedQualifies(r, minRel))
+    .filter((r) => hasBos(r) && dailyBosQualifies(r) && speedQualifies(r, minRel))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),
       sources: bosSources(r), hasBos: true,
+      daily: (r.dailyBos && r.dailyBos.dir) ? r.dailyBos.dir : null,
+      dailyBarsAgo: (r.dailyBos && r.dailyBos.barsAgo != null) ? r.dailyBos.barsAgo : null,
       relative: r.pairSpeedScore,
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
@@ -348,4 +359,4 @@ function alertable(rows, opts) {
     .sort((a, b) => (b.relative - a.relative) || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, dailyBosQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };
