@@ -466,13 +466,13 @@ async function computeCompareData(sb, q, asOfMs) {
   const SIXH_MS = 6 * H1_MS;
   const move6hByPair = {};
   PAIRS.forEach((p) => { const m = netMovePct(by[p], cutoffMs, SIXH_MS, M15_MS); if (m) move6hByPair[p] = m; });
-  // Daily break-of-structure GATE per pair: the most recent BoS within the last 7 EAT WEEKDAY candles,
-  // detected on H1 CLOSES — up = an H1 candle closed above the previous weekday's high, down = closed below
-  // its low (the current EAT day is a forming candle so a break TODAY counts). Weekends are excluded. A pair
-  // is listed on the 8-Index Compare only if this BoS is in its trend direction (enforced in
-  // attachPairSpeed): up for a buy, down for a sell — no daily BoS, no listing.
+  // Daily break-of-structure GATE per pair: the most recent BoS within the last 7 EAT WEEKDAY candles
+  // (00:00–24:00 EAT; BoS up = a day closed above the previous weekday's high, down = closed below its low).
+  // Built from the pair's own M15 candles (the current EAT day is a forming candle so a break TODAY counts).
+  // Weekends are excluded. A pair is listed on the 8-Index Compare only if this BoS is in its trend direction
+  // (enforced in attachPairSpeed): up for a buy, down for a sell — no daily BoS, no listing.
   const dailyBosByPair = {};
-  PAIRS.forEach((p) => { const db = dailyBos(h1by[p], cutoffMs, { lookback: 7, intMs: H1_MS }); if (db) dailyBosByPair[p] = db; });
+  PAIRS.forEach((p) => { const db = dailyBos(by[p], cutoffMs, { lookback: 7, intMs: M15_MS }); if (db) dailyBosByPair[p] = db; });
   // Colour + SPEED + MOVEMENT pair ranking, then the daily-BoS gate: augment the gated gap rows with each
   // leg's effective relative speed, the pair speed score (the slower leg), the 6h move, and the combined
   // ranking score; keep only pairs with a recent daily BoS in the trend direction; split ranked/unranked.
