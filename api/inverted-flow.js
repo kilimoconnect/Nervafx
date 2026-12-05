@@ -35,6 +35,7 @@ const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observ
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
+const { dailyBos } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -465,10 +466,17 @@ async function computeCompareData(sb, q, asOfMs) {
   const SIXH_MS = 6 * H1_MS;
   const move6hByPair = {};
   PAIRS.forEach((p) => { const m = netMovePct(by[p], cutoffMs, SIXH_MS, M15_MS); if (m) move6hByPair[p] = m; });
-  // Colour + SPEED + MOVEMENT pair ranking: augment the gated gap rows with each leg's effective relative
-  // speed, the pair speed score (the slower leg), the 6h move, and the combined ranking score; split into
-  // the ranked group and the unranked group.
-  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair);
+  // Daily break-of-structure GATE per pair: the most recent BoS within the last 7 EAT daily candles
+  // (00:00–24:00 EAT; BoS up = a day closed above the previous day's high, down = closed below its low).
+  // Built from the pair's own M15 candles (the current EAT day is a forming candle so a break TODAY counts).
+  // A pair is listed on the 8-Index Compare only if this BoS is in its trend direction (enforced in
+  // attachPairSpeed): up for a buy, down for a sell — no daily BoS, no listing.
+  const dailyBosByPair = {};
+  PAIRS.forEach((p) => { const db = dailyBos(by[p], cutoffMs, { lookback: 7, intMs: M15_MS }); if (db) dailyBosByPair[p] = db; });
+  // Colour + SPEED + MOVEMENT pair ranking, then the daily-BoS gate: augment the gated gap rows with each
+  // leg's effective relative speed, the pair speed score (the slower leg), the 6h move, and the combined
+  // ranking score; keep only pairs with a recent daily BoS in the trend direction; split ranked/unranked.
+  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair);
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 

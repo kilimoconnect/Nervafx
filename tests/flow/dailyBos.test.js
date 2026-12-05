@@ -1,0 +1,88 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { dailyBos, dailyCandles } = require('../../research/flow/dailyBos');
+
+const M15 = 900000;
+const DAY = 86400000;
+const EAT = 3 * 3600000;
+// 00:00 EAT of a given UTC day-count offset from a fixed Monday (2026-11-30 is a Monday).
+const MON = Date.parse('2026-11-30T00:00:00+03:00');   // EAT midnight
+
+// Build one EAT day of M15 candles with a given o/h/l/c shape (flat except the extremes).
+function dayCandles(eatMidnightMs, { open, high, low, close }) {
+  const out = [];
+  // 96 M15 candles across the EAT day; put the high early, low mid, close at the end.
+  for (let i = 0; i < 96; i++) {
+    const openMs = eatMidnightMs + i * M15;
+    let h = open, l = open, c = open;
+    if (i === 10) { h = high; }
+    if (i === 40) { l = low; }
+    if (i === 95) { c = close; h = Math.max(open, close); l = Math.min(open, close); }
+    out.push({ openMs, open, high: Math.max(open, h), low: Math.min(open, l), close: c });
+  }
+  return out;
+}
+
+test('dailyCandles aggregates EAT days and flags the forming day; respects the cutoff', () => {
+  const c0 = dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.105 });
+  const c1 = dayCandles(MON + DAY, { open: 1.105, high: 1.12, low: 1.10, close: 1.118 });
+  const candles = c0.concat(c1);
+  // Cutoff mid-way through day 1 (its last M15 not yet closed) → day 1 is forming, day 0 complete.
+  const cutoff = MON + DAY + 50 * M15;
+  const days = dailyCandles(candles, cutoff, M15);
+  assert.strictEqual(days.length, 2);
+  assert.strictEqual(days[0].forming, false);
+  assert.strictEqual(days[1].forming, true, 'the cutoff day is the forming daily candle');
+  assert.ok(Math.abs(days[0].high - 1.11) < 1e-9 && Math.abs(days[0].low - 1.09) < 1e-9);
+});
+
+test('BoS up = a day closed above the previous day high; most recent within 7 days is used', () => {
+  const d0 = dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.105 });
+  // Day 1 closes 1.118, ABOVE day0 high 1.11 → BoS up.
+  const d1 = dayCandles(MON + DAY, { open: 1.105, high: 1.12, low: 1.10, close: 1.118 });
+  const cutoff = MON + 2 * DAY;   // both days complete, no forming day with candles
+  const b = dailyBos(d0.concat(d1), cutoff, { lookback: 7, intMs: M15 });
+  assert.ok(b && b.dir === 'up');
+  assert.strictEqual(b.barsAgo, 0);
+  assert.ok(b.close > b.prevHigh);
+});
+
+test('BoS down = a day closed below the previous day low', () => {
+  const d0 = dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.095 });
+  const d1 = dayCandles(MON + DAY, { open: 1.095, high: 1.10, low: 1.08, close: 1.085 });  // closes below 1.09
+  const b = dailyBos(d0.concat(d1), MON + 2 * DAY, { lookback: 7, intMs: M15 });
+  assert.ok(b && b.dir === 'down');
+  assert.ok(b.close < b.prevLow);
+});
+
+test('no break within the window → null (pair would not be listed)', () => {
+  // Three inside days — each close stays within the prior day range.
+  const d0 = dayCandles(MON, { open: 1.10, high: 1.12, low: 1.08, close: 1.10 });
+  const d1 = dayCandles(MON + DAY, { open: 1.10, high: 1.11, low: 1.09, close: 1.10 });
+  const d2 = dayCandles(MON + 2 * DAY, { open: 1.10, high: 1.11, low: 1.09, close: 1.105 });
+  const b = dailyBos(d0.concat(d1, d2), MON + 3 * DAY, { lookback: 7, intMs: M15 });
+  assert.strictEqual(b, null);
+});
+
+test('the most recent break is returned even if an older opposite break exists', () => {
+  const d0 = dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.118 });            // (no prev → not tested)
+  const d1 = dayCandles(MON + DAY, { open: 1.118, high: 1.13, low: 1.11, close: 1.132 });     // up break vs d0 high 1.11
+  const d2 = dayCandles(MON + 2 * DAY, { open: 1.132, high: 1.135, low: 1.10, close: 1.105 }); // down break vs d1 low 1.11
+  const b = dailyBos(d0.concat(d1, d2), MON + 3 * DAY, { lookback: 7, intMs: M15 });
+  assert.ok(b && b.dir === 'down', 'the latest (down) break wins over the earlier up break');
+  assert.strictEqual(b.barsAgo, 0);
+});
+
+test('a break older than the lookback window is not used', () => {
+  // Up break on day 1, then many inside days; lookback 3 should not reach back to day 1.
+  const days = [dayCandles(MON, { open: 1.10, high: 1.11, low: 1.09, close: 1.10 }),
+                dayCandles(MON + DAY, { open: 1.10, high: 1.12, low: 1.10, close: 1.118 })];   // up break
+  for (let k = 2; k < 8; k++) days.push(dayCandles(MON + k * DAY, { open: 1.118, high: 1.119, low: 1.117, close: 1.118 }));
+  const candles = [].concat(...days);
+  const near = dailyBos(candles, MON + 8 * DAY, { lookback: 3, intMs: M15 });
+  assert.strictEqual(near, null, 'the day-1 break is outside the 3-day window');
+  const far = dailyBos(candles, MON + 8 * DAY, { lookback: 7, intMs: M15 });
+  assert.ok(far && far.dir === 'up', 'a wider window reaches the break');
+});

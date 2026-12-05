@@ -238,9 +238,11 @@ const MOVE_BOOST_CAP_PCT = 2.0;
  *   rankedRel — ranked group: combinedScore ↓ → pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
  *   unranked  — a leg without a complete/valid speed; gap ↓ → pair (so the group is still sensible).
  */
-function attachPairSpeed(rows, speedByCcy, moveByPair) {
+function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair) {
   speedByCcy = speedByCcy || {};
   moveByPair = moveByPair || {};
+  const dailyGateOn = dailyBosByPair != null;   // when a map is supplied, the daily-BoS gate is enforced
+  dailyBosByPair = dailyBosByPair || {};
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
@@ -254,20 +256,29 @@ function attachPairSpeed(rows, speedByCcy, moveByPair) {
       const boost = (moveAlignedPct == null) ? 0 : Math.min(MOVE_BOOST_CAP_PCT, Math.max(0, moveAlignedPct));
       combinedScore = relScore * (1 + boost);
     }
+    // Daily break-of-structure gate: the most recent daily BoS (last 7 EAT daily candles) must be in the
+    // pair's trend direction — up for a buy (leanUp), down for a sell. No BoS, or a BoS the wrong way, and
+    // the pair is NOT listed. When no daily-BoS map is supplied the gate is inert (qualifies = true).
+    const dbos = dailyBosByPair[r.pair] || null;
+    const dailyBosQualifies = !dailyGateOn || (!!dbos && dbos.dir === (r.leanUp ? 'up' : 'down'));
     return {
       ...r,
       buySpeed: speedView(buyRec), sellSpeed: speedView(sellRec),
       pairSpeedScore: relScore,
       meanEffectiveRelative: meanRel, speedRankable,
       move6hPct: movePct, moveAlignedPct, move6h: mv, combinedScore,
+      dailyBos: dbos, dailyBosQualifies,
     };
   });
   const byGap = (a, b) => (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
-  const rankedRel = out.filter((r) => r.speedRankable).sort((a, b) =>
+  const gated = out.filter((r) => r.dailyBosQualifies);
+  const rankedRel = gated.filter((r) => r.speedRankable).sort((a, b) =>
     (b.combinedScore - a.combinedScore) || (b.pairSpeedScore - a.pairSpeedScore)
     || (b.meanEffectiveRelative - a.meanEffectiveRelative) || byGap(a, b));
-  const unranked = out.filter((r) => !r.speedRankable).sort(byGap);
-  return { rows: out, rankedRel, unranked };
+  const unranked = gated.filter((r) => !r.speedRankable).sort(byGap);
+  // How many active-setup pairs the daily-BoS gate removed from the list (for the UI note).
+  const dailyBosHidden = dailyGateOn ? out.filter((r) => !r.dailyBosQualifies).length : 0;
+  return { rows: out, rankedRel, unranked, dailyBosHidden, dailyGateOn };
 }
 
 module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, attachPairSpeed, median, MOVE_BOOST_CAP_PCT };
