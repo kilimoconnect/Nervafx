@@ -201,13 +201,10 @@ function speedView(s) {
 }
 
 /**
- * Pair speed score = the SLOWER of the two supporting legs, so one very fast currency cannot mask a
- * stalled opposite leg. Two readings answer two different questions (both effective, i.e. stall-adjusted):
- *   ABSOLUTE  = min(buy, sell) effectiveSpeedPpPerHour  — which pair is crossing its thresholds fastest
- *               in pp/hour (a fixed brick in 1h beats the same brick in 10h). The ranking DEFAULT.
- *   RELATIVE  = min(buy, sell) effectiveRelative        — which pair's legs are moving unusually fast
- *               for themselves (a normally-slow currency can score high after a modest acceleration).
- * Null unless BOTH legs are rankable / have the field.
+ * Pair speed score = the SLOWER of the two supporting legs' effective RELATIVE speed, so one very fast
+ * currency cannot mask a stalled opposite leg. "Relative" = each leg's latest confirmed brick speed ÷
+ * that currency's own median comparable-event speed (effective, i.e. stall-adjusted): which pair's legs
+ * are moving unusually fast for themselves. Null unless BOTH legs are rankable and have the field.
  */
 function pairScore(buyRec, sellRec, field) {
   if (!buyRec || !sellRec || !buyRec.rankable || !sellRec.rankable) return null;
@@ -216,18 +213,16 @@ function pairScore(buyRec, sellRec, field) {
   return Math.min(a, b);
 }
 function pairSpeedScore(buyRec, sellRec) { return pairScore(buyRec, sellRec, 'effectiveRelative'); }
-function pairAbsScore(buyRec, sellRec) { return pairScore(buyRec, sellRec, 'effectiveSpeedPpPerHour'); }
 
 /**
- * Augment gap-ranked setup rows (from rankedSetups) with per-leg speed and both pair speed scores, then
- * split into the speed-ranked group and the unranked group, pre-sorting the ranked group BOTH ways.
+ * Augment gap-ranked setup rows (from rankedSetups) with per-leg speed and the pair RELATIVE speed score,
+ * then split into the speed-ranked group and the unranked group, pre-sorting the ranked group.
  *   rows        [{ pair, strong(=buy/green), weak(=sell/red), leanUp, gap, gapDelta, ... }]
  *   speedByCcy  { CCY: currencySpeed summary }
- * Each row gains: buySpeed, sellSpeed (speedView slices), pairAbsScore (pp/h), pairSpeedScore (relative),
- *                 meanAbsSpeed, meanEffectiveRelative, speedRankable (both legs rankable).
- * Returns { rows, rankedAbs, rankedRel, unranked }:
- *   rankedAbs — ranked group, absolute: pairAbsScore ↓ → meanAbsSpeed ↓ → gap ↓ → pair.
- *   rankedRel — ranked group, relative: pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
+ * Each row gains: buySpeed, sellSpeed (speedView slices), pairSpeedScore (min effective relative),
+ *                 meanEffectiveRelative, speedRankable (both legs rankable).
+ * Returns { rows, rankedRel, unranked }:
+ *   rankedRel — ranked group: pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
  *   unranked  — a leg without a complete/valid speed; gap ↓ → pair (so the group is still sensible).
  */
 function attachPairSpeed(rows, speedByCcy) {
@@ -235,25 +230,20 @@ function attachPairSpeed(rows, speedByCcy) {
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
-    const absScore = pairScore(buyRec, sellRec, 'effectiveSpeedPpPerHour');
-    const speedRankable = relScore != null && absScore != null;
+    const speedRankable = relScore != null;
     const meanRel = speedRankable ? (buyRec.effectiveRelative + sellRec.effectiveRelative) / 2 : null;
-    const meanAbs = speedRankable ? (buyRec.effectiveSpeedPpPerHour + sellRec.effectiveSpeedPpPerHour) / 2 : null;
     return {
       ...r,
       buySpeed: speedView(buyRec), sellSpeed: speedView(sellRec),
-      pairAbsScore: absScore, pairSpeedScore: relScore,
-      meanAbsSpeed: meanAbs, meanEffectiveRelative: meanRel, speedRankable,
+      pairSpeedScore: relScore,
+      meanEffectiveRelative: meanRel, speedRankable,
     };
   });
   const byGap = (a, b) => (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
-  const rankable = out.filter((r) => r.speedRankable);
-  const rankedAbs = rankable.slice().sort((a, b) =>
-    (b.pairAbsScore - a.pairAbsScore) || (b.meanAbsSpeed - a.meanAbsSpeed) || byGap(a, b));
-  const rankedRel = rankable.slice().sort((a, b) =>
+  const rankedRel = out.filter((r) => r.speedRankable).sort((a, b) =>
     (b.pairSpeedScore - a.pairSpeedScore) || (b.meanEffectiveRelative - a.meanEffectiveRelative) || byGap(a, b));
   const unranked = out.filter((r) => !r.speedRankable).sort(byGap);
-  return { rows: out, rankedAbs, rankedRel, unranked };
+  return { rows: out, rankedRel, unranked };
 }
 
-module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, pairAbsScore, attachPairSpeed, median };
+module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, attachPairSpeed, median };

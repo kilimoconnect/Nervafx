@@ -5,9 +5,9 @@
  *
  * Shared by api/cron-bos-alerts.js (standalone endpoint, for dry runs) and the scheduled pipeline
  * (src/updater.js, run by the GitHub Action every ~15 min — fires on the trigger that already runs,
- * no separate schedule or secret). Emails the qualifying set (same badge set as the page — a pair
- * qualifies on a trend-direction BoS and/or on IMPROVEMENT, its gap widening ≥0.15 pp over the last
- * hour) to the admin-managed recipients. A send is TRIGGERED when at least one pair+direction newly
+ * no separate schedule or secret). Emails the qualifying set — a pair qualifies on a trend-direction
+ * H1 (or H1+H4) BoS AND both supporting legs' effective RELATIVE confirmation speed ≥ 1.0× their own
+ * norm (fast for themselves) — to the admin-managed recipients. A send is TRIGGERED when at least one
  * qualifies for the EAT day (deduped so an unchanged list is not re-emailed every tick), and the email
  * then lists the FULL current set — so a pair that is still qualifying from an earlier alert rides
  * along whenever a new pair joins it.
@@ -54,15 +54,15 @@ async function runBosAlerts(sb, opts = {}) {
   const finish = async (out) => { if (!dry) await recordRun(sb, source, out); return out; };
 
   try {
-  // 1) Recompute the compare view and find active-setup pairs with a trend-direction BoS (ranked by
-  //    the signed gap since each setup began — same rows the page shows).
+  // 1) Recompute the compare view and find active-setup pairs with a trend-direction BoS whose
+  //    confirmation speed qualifies (both legs ≥ 1.0× their own norm). Ordered by relative speed.
   const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
   if (!cd.available) return finish({ ok: true, available: false, reason: cd.reason });
   const asOfUtc = iso(cd.cutoffMs);
-  // Use the forming-gated set (same rows the 8-Index Compare list shows). The forming direction now
-  // follows the CONFIRMED Renko direction, so a sub-reversal pullback no longer drops a pair from the
-  // alert — only a real reversal (a new confirmed brick that flips a currency) does.
-  const candidates = alertable(cd.pairRowsGated || cd.pairRows);
+  // Use the SPEED-AUGMENTED forming-gated rows (same rows the 8-Index Compare list shows, with each
+  // leg's relative speed attached). The forming direction follows the CONFIRMED Renko direction, so a
+  // sub-reversal pullback no longer drops a pair from the alert — only a real reversal does.
+  const candidates = alertable((cd.pairSpeed && cd.pairSpeed.rows) || cd.pairRowsGated || cd.pairRows);
   if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no qualifying pairs' });
 
   // 2) De-dup against what already fired today (EAT): one alert per pair+direction per EAT day.

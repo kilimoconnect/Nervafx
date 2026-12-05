@@ -4,8 +4,9 @@
  * Shared pair-ranking + alert-trigger logic for the Inverted Flow compare view.
  *
  * Single source of truth for which pairs have an active "opposing-currency" setup and its signed gap,
- * and for the ⚡ alert set (an H1, or H1+H4, BoS in the lean direction — never H4 alone). Both the frontend renderer and
- * the email-alert cron consume the rows produced here, so the logic lives in one place.
+ * and for the ⚡ alert set (an H1, or H1+H4, BoS in the lean direction — never H4 alone — AND both legs'
+ * effective RELATIVE confirmation speed ≥ 1.0× their own norm). Both the frontend renderer and the
+ * email-alert cron consume the rows produced here, so the logic lives in one place.
  *
  * DIRECTION comes from each currency's CURRENT confirmed Renko brick (continuous — no daily reset):
  * green/up = buy, red/down = sell. A pair has an active SETUP only while its two currencies' confirmed
@@ -308,20 +309,43 @@ function isImproving(r, minBps) {
   return !!r && r.gapDelta != null && r.gapDelta >= m;
 }
 
-// The alert trigger set: active-setup pairs whose gap exceeds GAP_FLOOR_BPS (the lean is meaningfully
-// ahead since the setup formed — not a brand-new, ~0-gap setup) that EITHER have a trend-direction BoS
-// OR are IMPROVING (gap widening ≥ IMPROVE_ALERT_MIN_BPS over the window). No candle-structure
-// alignment — negative- and ~0-gap setups are excluded. ONE row per pair even when both timeframes
-// fire; `sources` names the BoS timeframes and `improving`/`gapDelta` name the momentum trigger.
-// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, improving, hasBos }] in gap-desc order.
-function alertable(rows) {
+// Minimum effective RELATIVE confirmation speed (×typical) each leg must reach for a pair to alert. 1.0 =
+// at or above that currency's own median comparable-event speed. Both legs must clear it — equivalently
+// the pair speed score (min of the two) ≥ this. Speed is an observed feature; performance is unvalidated.
+const ALERT_MIN_RELATIVE = 1.0;
+
+// A pair's confirmation speed qualifies for an alert when BOTH supporting legs are moving at least as
+// fast as their own norm — i.e. the pair RELATIVE speed score (the slower leg) ≥ `minRel`. Needs the
+// speed-augmented row (from attachPairSpeed): `speedRankable` + `pairSpeedScore` (both legs have a valid
+// effective relative speed). A leg without a complete speed measurement can never qualify (conservative).
+function speedQualifies(r, minRel) {
+  const m = (minRel == null) ? ALERT_MIN_RELATIVE : minRel;
+  return !!r && r.speedRankable === true && r.pairSpeedScore != null && isFinite(r.pairSpeedScore) && r.pairSpeedScore >= m;
+}
+
+// The alert trigger set: active-setup pairs that have a trend-direction BoS (H1, or H1+H4 — never H4
+// alone) AND whose confirmation speed qualifies — both legs' effective RELATIVE speed ≥ ALERT_MIN_RELATIVE
+// (fast for themselves). The gap no longer gates (it is reported for context, sign and size included).
+// `rows` must be the SPEED-AUGMENTED rows (attachPairSpeed output) so each carries pairSpeedScore /
+// buySpeed / sellSpeed. ONE row per pair; `sources` names the BoS timeframes, `relative` is the pair
+// score (slower leg), `buyRel`/`sellRel` the per-leg effective relative speeds. Ordered by relative
+// speed desc (fastest-for-themselves first), then gap desc, then pair name (deterministic).
+//   opts.minRelative  override the ≥1.0× gate (default ALERT_MIN_RELATIVE).
+// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, relative, buyRel, sellRel }].
+function alertable(rows, opts) {
+  opts = opts || {};
+  const minRel = (opts.minRelative != null) ? opts.minRelative : ALERT_MIN_RELATIVE;
   return (rows || [])
-    .filter((r) => r.gap > GAP_FLOOR_BPS && (hasBos(r) || isImproving(r)))
+    .filter((r) => hasBos(r) && speedQualifies(r, minRel))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),
-      sources: bosSources(r), improving: isImproving(r), hasBos: hasBos(r),
-    }));
+      sources: bosSources(r), hasBos: true,
+      relative: r.pairSpeedScore,
+      buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
+      sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
+    }))
+    .sort((a, b) => (b.relative - a.relative) || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };

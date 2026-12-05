@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { runBlocks } = require('../../research/flow/blocks');
-const { eventSpeeds, currencySpeed, pairSpeedScore, pairAbsScore, attachPairSpeed, median } = require('../../research/flow/speed');
+const { eventSpeeds, currencySpeed, pairSpeedScore, attachPairSpeed, median } = require('../../research/flow/speed');
 
 const H = 3600000;        // one hour in ms
 const S = 0.15;           // step (pp), matching the brief's worked example
@@ -150,13 +150,11 @@ test('pair speed score = the slower of the two legs; a stalled leg caps a fast p
   // attachPairSpeed splits rankable vs unranked and never mutates the gap fields.
   const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 42, gapDelta: 3, bos: null }];
   const speedByCcy = { EUR: buyS, USD: sellS };
-  const { rankedAbs, rankedRel, unranked, rows: aug } = attachPairSpeed(rows, speedByCcy);
+  const { rankedRel, unranked, rows: aug } = attachPairSpeed(rows, speedByCcy);
   assert.strictEqual(rankedRel.length, 1);
-  assert.strictEqual(rankedAbs.length, 1);
   assert.strictEqual(unranked.length, 0);
   assert.strictEqual(aug[0].gap, 42, 'gap preserved unchanged');
   assert.ok(Math.abs(aug[0].pairSpeedScore - sellS.effectiveRelative) < 1e-12);
-  assert.ok(Math.abs(aug[0].pairAbsScore - Math.min(buyS.effectiveSpeedPpPerHour, sellS.effectiveSpeedPpPerHour)) < 1e-12);
 });
 
 test('a pair with one unavailable leg goes to the unranked group', () => {
@@ -165,38 +163,28 @@ test('a pair with one unavailable leg goes to the unranked group', () => {
   const thin = upStream([10, 1]);                           // too little history → not rankable
   const thinS = currencySpeed(thin, { step: S, cutoffMs: thin.lastMs, minPrior: 5 });
   const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 10, bos: null }];
-  const { rankedAbs, rankedRel, unranked } = attachPairSpeed(rows, { EUR: buyS, USD: thinS });
+  const { rankedRel, unranked } = attachPairSpeed(rows, { EUR: buyS, USD: thinS });
   assert.strictEqual(rankedRel.length, 0);
-  assert.strictEqual(rankedAbs.length, 0);
   assert.strictEqual(unranked.length, 1);
   assert.strictEqual(unranked[0].speedRankable, false);
   assert.strictEqual(unranked[0].pairSpeedScore, null);
-  assert.strictEqual(unranked[0].pairAbsScore, null);
 });
 
-test('absolute and relative speed rank differently (reviewer A/B example)', () => {
-  // A: typically slow (10h), modestly accelerated (2h) → high RELATIVE (5×), low ABSOLUTE (0.075 pp/h).
-  const A = upStream([10, 10, 10, 10, 10, 2]);
-  const As = currencySpeed(A, { step: S, cutoffMs: A.lastMs, minPrior: 5 });
-  // B: typically fast (1h), latest 30m → lower RELATIVE (2×) but high ABSOLUTE (0.30 pp/h).
-  const B = upStream([1, 1, 1, 1, 1, 0.5]);
-  const Bs = currencySpeed(B, { step: S, cutoffMs: B.lastMs, minPrior: 5 });
-  assert.ok(Math.abs(As.effectiveRelative - 5) < 1e-6 && Math.abs(As.effectiveSpeedPpPerHour - 0.075) < 1e-9);
-  assert.ok(Math.abs(Bs.effectiveRelative - 2) < 1e-6 && Math.abs(Bs.effectiveSpeedPpPerHour - 0.30) < 1e-9);
-  // A ranks higher on RELATIVE; B ranks higher on ABSOLUTE.
-  assert.ok(As.effectiveRelative > Bs.effectiveRelative);
-  assert.ok(Bs.effectiveSpeedPpPerHour > As.effectiveSpeedPpPerHour);
-
-  // A very fast fresh common partner X so each pair's min is its A/B leg.
-  const X = upStream([10, 10, 10, 10, 10, 0.15]);
+test('rankedRel orders by pair relative speed score (slower leg), then mean, then gap', () => {
+  // P: both legs fast-for-themselves (min 5×). Q: a slower min (2×). P should rank ahead of Q.
+  const fast = upStream([10, 10, 10, 10, 10, 2]);                 // effectiveRelative 5×
+  const fastS = currencySpeed(fast, { step: S, cutoffMs: fast.lastMs, minPrior: 5 });
+  const mid = upStream([1, 1, 1, 1, 1, 0.5]);                     // effectiveRelative 2×
+  const midS = currencySpeed(mid, { step: S, cutoffMs: mid.lastMs, minPrior: 5 });
+  const X = upStream([10, 10, 10, 10, 10, 0.15]);                 // very fast common partner (high ×)
   const Xs = currencySpeed(X, { step: S, cutoffMs: X.lastMs, minPrior: 5 });
   const rows = [
-    { pair: 'A_X', strong: 'A', weak: 'X', leanUp: true, dir: 'up', gap: 5, bos: null },
-    { pair: 'B_X', strong: 'B', weak: 'X', leanUp: true, dir: 'up', gap: 5, bos: null },
+    { pair: 'Q_X', strong: 'Q', weak: 'X', leanUp: true, dir: 'up', gap: 5, bos: null },
+    { pair: 'P_X', strong: 'P', weak: 'X', leanUp: true, dir: 'up', gap: 5, bos: null },
   ];
-  const { rankedAbs, rankedRel } = attachPairSpeed(rows, { A: As, B: Bs, X: Xs });
-  assert.strictEqual(rankedAbs[0].pair, 'B_X', 'absolute puts the faster-in-pp/h pair first');
-  assert.strictEqual(rankedRel[0].pair, 'A_X', 'relative puts the more-accelerated pair first');
+  const { rankedRel } = attachPairSpeed(rows, { P: fastS, Q: midS, X: Xs });
+  assert.strictEqual(rankedRel[0].pair, 'P_X', 'the pair whose slower leg is faster-for-itself ranks first');
+  assert.ok(rankedRel[0].pairSpeedScore > rankedRel[1].pairSpeedScore);
 });
 
 test('median helper handles odd/even and ignores non-finite', () => {

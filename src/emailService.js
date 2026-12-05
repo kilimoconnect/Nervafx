@@ -1489,19 +1489,21 @@ function bosAlertEmail(data) {
     const arrow = up ? '▲' : '▼';
     const disp = String(p.pair).replace('_', '/');
     const g = (p.gap != null && isFinite(p.gap)) ? (p.gap >= 0 ? '+' : '') + Number(p.gap).toFixed(1) + ' log bps' : '';
-    const dv = (p.gapDelta != null && isFinite(p.gapDelta)) ? Number(p.gapDelta) : null;
-    // A pair qualifies on a trend-direction BoS and/or on IMPROVEMENT (gap widening over the last hour).
-    // Show a badge for each trigger that fired — no BoS, no BoS badge; not improving, no improving badge.
+    const fmtRel = (x) => (x == null || !isFinite(x)) ? '—' : (x >= 10 ? Math.round(x) : Number(x).toFixed(x < 1 ? 2 : 1)) + '×';
+    // A pair qualifies on a trend-direction H1 (or H1+H4) BoS AND both legs fast-for-themselves
+    // (effective relative confirmation speed ≥ 1.0×). Show the BoS timeframes and the pair speed.
     const bosTag = (Array.isArray(p.sources) && p.sources.length)
       ? `<span style="color:${color};font-size:11px;font-weight:700;margin-left:8px">⚡ ${p.sources.join('+')} BoS</span>` : '';
-    const impTag = p.improving
-      ? `<span style="color:#16a34a;font-size:11px;font-weight:700;margin-left:8px">↑ improving${dv != null ? ' +' + dv.toFixed(1) + ' bps/1h' : ''}</span>` : '';
+    const relTag = (p.relative != null && isFinite(p.relative))
+      ? `<span style="color:#f59e0b;font-size:11px;font-weight:700;margin-left:8px">⚡ ${fmtRel(p.relative)} relative speed</span>` : '';
+    const legs = (p.buyRel != null || p.sellRel != null)
+      ? `<span style="color:#64748b;font-size:11px;margin-left:10px">buy ${fmtRel(p.buyRel)} · sell ${fmtRel(p.sellRel)}</span>` : '';
     return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
       <span style="color:${color};font-weight:800;font-size:15px">${arrow} ${disp}</span>
-      ${bosTag}${impTag}
+      ${bosTag}${relTag}
       <span style="color:#94a3b8;font-size:12px;margin-left:10px">${p.strong || ''} buy ▸ ${p.weak || ''} sell</span>
-      ${g ? `<span style="color:#64748b;font-size:11px;margin-left:10px">gap since setup ${g}</span>` : ''}
-      ${dv != null ? `<span style="color:#64748b;font-size:11px;margin-left:10px">· 1h Δ ${(dv >= 0 ? '+' : '') + dv.toFixed(1)} bps</span>` : ''}
+      ${legs}
+      ${g ? `<span style="color:#64748b;font-size:11px;margin-left:10px">· gap since setup ${g}</span>` : ''}
     </div>`;
   }).join('');
 
@@ -1517,10 +1519,10 @@ function bosAlertEmail(data) {
     subject,
     html: baseLayout(`
       <h2>Inverted Flow — setup pairs</h2>
-      <p class="sub">${_fmtEat(data.asOfUtc)} · positive gap · trend-direction BoS and/or improving (gap widening)</p>
+      <p class="sub">${_fmtEat(data.asOfUtc)} · trend-direction BoS · both legs fast for themselves (≥ 1.0× relative speed) · ranked by relative speed</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one) and the signed gap the lean has gained since it formed is positive. The gap is the relative LOG return of the two indices since the setup began — 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)], in log basis points (baseline-invariant). A pair is flagged when EITHER a break of structure fired in that direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (the latest H4 bar, aggregated from H1, broke its prior-2-bar range; H1 is required — an H4 break on its own does not qualify), OR the setup is improving — its gap widened by at least 15 log bps over the last hour, i.e. the lean is actively gaining ground. The badges on each pair name which trigger(s) fired; a pair can show both and still counts as one alert. "Gap since setup" is the signed log-bps gain; "1h Δ" is the change in that gap over the last hour (positive = improving, negative = deteriorating). Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one). A pair is flagged when BOTH of the following hold: (1) a break of structure fired in the lean direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (H1 is required — an H4 break on its own does not qualify); AND (2) its confirmation speed qualifies — BOTH supporting currencies' latest Renko brick confirmed at least as fast as that currency's own median comparable brick, i.e. effective relative speed ≥ 1.0× (the "relative speed" badge is the slower of the two legs; "buy"/"sell" show each leg). Pairs are ordered by relative speed, fastest-for-themselves first. "Gap since setup" is the signed relative LOG return of the two indices since the setup began (log basis points, baseline-invariant), shown for context — it no longer gates the alert. Confirmation speed is an observed feature measured over trading time (weekend/closure gaps stripped); trading performance is UNVALIDATED. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }
