@@ -404,7 +404,7 @@
       if(p.finalDir)top+='<span class="dir '+(p.finalDir==='up'?'up':'dn')+'">'+(p.finalDir==='up'?'▲ up':'▼ down')+(p.lastConfirmMs?' · '+durStr(d.asOfUtc? (Date.parse(d.asOfUtc)-p.lastConfirmMs):null):'')+'</span>';
       top+='<span class="pp '+(pp>=0?'up':'dn')+'">'+(pp==null?'—':(pp>=0?'+':'')+pp.toFixed(3)+'pp')+'</span>';
       if(p.step!=null)top+='<span class="stp" title="volatility-calibrated brick step (daily, trailing 180-day)" style="font-size:10px;color:var(--text-muted);margin-left:6px">◼ '+p.step+'pp</span>';
-      if(p.bosDir&&p.bosDir===p.finalDir)top+='<span class="bos '+(p.bosDir==='up'?'up':'dn')+'" title="Break of structure in the trend direction — the latest completed H1 index close broke its prior-2 H1 range (the same H1 prior-2 rule the pair ranking and the email alert use). The index has no native candles, so H1 bars are built from the M15 basket snapshots.">⚡ H1 BoS '+(p.bosDir==='up'?'▲':'▼')+'</span>';
+      if(p.bosDir&&p.bosDir===p.finalDir)top+='<span class="bos '+(p.bosDir==='up'?'up':'dn')+'" title="Break of structure in the trend direction — the latest completed H1 index close broke its prior-2 H1 range (the same H1 prior-2 rule the pair ranking and the email alert use). The index has no native candles, so H1 bars are built from the M15 basket snapshots.">H1 BoS '+(p.bosDir==='up'?'▲':'▼')+'</span>';
       if(p.improving&&p.strengthDelta!=null)top+='<span class="imp" title="Strength extending — this currency has moved +'+p.strengthDelta.toFixed(1)+' log bps further in its '+(p.finalDir==='up'?'up':'down')+'-trend over the last hour (the single-currency analogue of a pair setup improving).">↑ extending +'+p.strengthDelta.toFixed(1)+'</span>';
       top+='</div>';
       card.innerHTML=top;
@@ -453,7 +453,7 @@
       return '<span class="pchip '+(x.u?'up':'dn')+'">'+x.p.replace('_','/')+' <span class="bs">'+buy+'▸'+sell+'</span> <b>+'+Number(x.g).toFixed(1)+'</b></span>';
     }).join('');
     leg.innerHTML='<div class="plhead"><b>'+Number(obj.v).toFixed(1)+' log bps</b> participation · '
-      +'<span class="mut"><b>'+(obj.count||0)+'</b> ⚡ BoS pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
+      +'<span class="mut"><b>'+(obj.count||0)+'</b> BoS pair'+(obj.count===1?'':'s')+' · '+eatStamp(obj.ms)+'</span></div>'
       +(chips?('<div class="pchips">'+chips+'</div>'):'<div class="pchips mut">no BoS pair at this point</div>');
   }
   // Participation drawn as a continuous LINE over time: value = Σ signed gap across the qualifying
@@ -485,9 +485,9 @@
     var line=d.line, meta=d.meta||{}, cur=d.current||{sum:0,count:0,bos:0};
     var wDays=meta.windowDays||3;
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of ⚡ BoS pairs</h3>'
+    head.innerHTML='<h3 class="cmpTitle">Market Participation · Σ gap of BoS pairs</h3>'
       +'<div class="partnow"><span class="big'+(cur.sum>0?' up':'')+'">'+(cur.sum>=0?'+':'')+Number(cur.sum||0).toFixed(1)+'&nbsp;log bps</span>'
-      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> pair'+((cur.count===1)?'':'s')+' in ⚡ BoS (0 when none)</span></div>'
+      +'<span class="mut"> participation &nbsp;=&nbsp; Σ gap across <b>'+(cur.count||0)+'</b> pair'+((cur.count===1)?'':'s')+' in BoS (0 when none)</span></div>'
       +'<div class="cmpMeta">window <b>'+wDays+'d</b> · value = Σ gap (log bps) over opposing-currency setups with a <b>positive gap</b> that are in <b>break of structure</b> (no BoS → no sum) · <b>0 when none qualify</b> · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var hasLine=line&&line.length;
@@ -505,12 +505,12 @@
     // breakdown: the qualifying pairs that make up the current sum (gap-desc)
     var cons=d.contributors||[];
     var tbl=document.createElement('div'); tbl.className='pairrank';
-    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' in ⚡ BoS with a positive gap</span></h3>';
+    var h='<h3>Contributing pairs now <span class="mut" style="font-weight:400">'+cons.length+' in BoS with a positive gap</span></h3>';
     if(!cons.length){ h+='<div class="sub">No pair currently has a positive-gap setup in break of structure — participation is 0.</div>'; }
     else {
       var maxG=0; cons.forEach(function(c){ if(c.gap>maxG)maxG=c.gap; }); if(maxG<=0)maxG=1;
       h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Buy</th><th>Sell</th><th class="num">Gap&nbsp;(log&nbsp;bps)</th><th style="width:40%">Share</th></tr></thead><tbody>';
-      cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">⚡ '+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS</span>'):'';
+      cons.forEach(function(c,i){ var bb=c.bos?(' <span class="bosbadge">'+((c.bosSources&&c.bosSources.length)?c.bosSources.join('+'):'')+' BoS</span>'):'';
         h+='<tr data-pair="'+c.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+c.pair.replace('_','/')+bb+'</td><td class="s">'+c.strong+'</td><td class="w">'+c.weak+'</td>'
         +'<td class="num" style="color:var(--up);font-weight:700">+'+Number(c.gap).toFixed(1)+'</td>'
         +'<td><span class="bar" style="width:'+Math.max(4,Math.round(c.gap/maxG*100))+'%;background:var(--up)"></span></td></tr>'; });
@@ -639,11 +639,11 @@
     var rowHtml=function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var srcs=bosSrcs(r);
-      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required; H4 only rides along with H1 — never H4 alone.">⚡ '+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H1 is required; H4 only rides along with H1 — never H4 alone.">'+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       // Badge only (no gate): has TODAY's forming daily candle broken the PREVIOUS weekday's high/low on an H1 close?
       var hb=r.h1DayBreak, hbBadge='';
-      if(hb&&hb.up) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">📅 H1 &gt; PDH ▲</span>';
-      if(hb&&hb.down) hbBadge+=' <span class="bos dn" title="Today’s candle broke the PREVIOUS weekday LOW on an H1 close ('+Number(hb.downClose).toFixed(5)+' &lt; prev-day low '+Number(hb.prevLow).toFixed(5)+').">📅 H1 &lt; PDL ▼</span>';
+      if(hb&&hb.up) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">H1 &gt; PDH ▲</span>';
+      if(hb&&hb.down) hbBadge+=' <span class="bos dn" title="Today’s candle broke the PREVIOUS weekday LOW on an H1 close ('+Number(hb.downClose).toFixed(5)+' &lt; prev-day low '+Number(hb.prevLow).toFixed(5)+').">H1 &lt; PDL ▼</span>';
       var d2=(r.gapDelta==null)?null:Number(r.gapDelta);
       var win=momWinMs(r), winS=momWinStr(win), young=(win<IMPROVE_WIN_MS-1000);
       var improving=(d2!=null&&d2>=IMPROVE_MIN);
@@ -736,7 +736,7 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of ⚡ BoS pairs (log bps)</span>'
+      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of BoS pairs (log bps)</span>'
         +'<span class="k">0 when no BoS pair qualifies · higher = more/deeper BoS setups</span>'
         +'<span class="k">qualifying = active setup with a positive gap</span>'
         +'<span class="k">15M snapshots · select date &amp; time to replay</span>';

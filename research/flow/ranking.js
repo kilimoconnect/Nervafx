@@ -340,7 +340,7 @@ function dailyBosQualifies(r) {
 // is the pair score (slower leg), `buyRel`/`sellRel` the per-leg effective relative speeds. Ordered by
 // relative speed desc (fastest-for-themselves first), then gap desc, then pair name (deterministic).
 //   opts.minRelative  override the ≥1.0× gate (default ALERT_MIN_RELATIVE).
-// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, daily, dailyBarsAgo, relative, buyRel, sellRel }].
+// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, daily, dailyBarsAgo, h1Break, relative, buyRel, sellRel }].
 function alertable(rows, opts) {
   opts = opts || {};
   const minRel = (opts.minRelative != null) ? opts.minRelative : ALERT_MIN_RELATIVE;
@@ -352,6 +352,9 @@ function alertable(rows, opts) {
       sources: bosSources(r), hasBos: true,
       daily: (r.dailyBos && r.dailyBos.dir) ? r.dailyBos.dir : null,
       dailyBarsAgo: (r.dailyBos && r.dailyBos.barsAgo != null) ? r.dailyBos.barsAgo : null,
+      // Badge only (no gate): has TODAY's forming daily candle broken the PREVIOUS weekday's high/low on
+      // an H1 close? { up, down } (or null). Rendered in the email as an "H1 > PDH" / "H1 < PDL" pill.
+      h1Break: r.h1DayBreak || null,
       relative: r.pairSpeedScore,
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,

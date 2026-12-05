@@ -1492,17 +1492,25 @@ function bosAlertEmail(data) {
     const fmtRel = (x) => (x == null || !isFinite(x)) ? '—' : (x >= 10 ? Math.round(x) : Number(x).toFixed(x < 1 ? 2 : 1)) + '×';
     // A pair qualifies on a trend-direction H1 (or H1+H4) BoS AND both legs fast-for-themselves
     // (effective relative confirmation speed ≥ 1.0×). Show the BoS timeframes and the pair speed.
-    const bosTag = (Array.isArray(p.sources) && p.sources.length)
-      ? `<span style="color:${color};font-size:11px;font-weight:700;margin-left:8px">⚡ ${p.sources.join('+')} BoS</span>` : '';
+    // Clean text pills (no emoji): colour-coded labelled spans with ▲/▼ for direction.
+    const pill = (col, txt) => `<span style="color:${col};font-size:11px;font-weight:700;margin-left:8px">${txt}</span>`;
+    // Gate badge: the recent trend-direction DAILY BoS (the same gate as the 8-Index Compare list).
     const dailyTag = p.daily
-      ? `<span style="color:${p.daily === 'up' ? '#22c55e' : '#ef4444'};font-size:11px;font-weight:700;margin-left:8px">📅 Daily BoS ${p.daily === 'up' ? '▲' : '▼'}</span>` : '';
+      ? pill(p.daily === 'up' ? '#22c55e' : '#ef4444', `Daily BoS ${p.daily === 'up' ? '▲' : '▼'}`) : '';
+    // Badge only (no gate): TODAY's forming daily candle broke the previous weekday's high/low on an H1 close.
+    let h1BreakTag = '';
+    if (p.h1Break && p.h1Break.up) h1BreakTag += pill('#22c55e', 'H1 &gt; PDH ▲');
+    if (p.h1Break && p.h1Break.down) h1BreakTag += pill('#ef4444', 'H1 &lt; PDL ▼');
+    // Intraday BoS timeframes (H1, or H1+H4) in the lean direction.
+    const bosTag = (Array.isArray(p.sources) && p.sources.length)
+      ? pill(color, `${p.sources.join('+')} BoS ${arrow}`) : '';
     const relTag = (p.relative != null && isFinite(p.relative))
-      ? `<span style="color:#f59e0b;font-size:11px;font-weight:700;margin-left:8px">⚡ ${fmtRel(p.relative)} relative speed</span>` : '';
+      ? pill('#f59e0b', `${fmtRel(p.relative)} rel`) : '';
     const legs = (p.buyRel != null || p.sellRel != null)
       ? `<span style="color:#64748b;font-size:11px;margin-left:10px">buy ${fmtRel(p.buyRel)} · sell ${fmtRel(p.sellRel)}</span>` : '';
     return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
       <span style="color:${color};font-weight:800;font-size:15px">${arrow} ${disp}</span>
-      ${dailyTag}${bosTag}${relTag}
+      ${dailyTag}${h1BreakTag}${bosTag}${relTag}
       <span style="color:#94a3b8;font-size:12px;margin-left:10px">${p.strong || ''} buy ▸ ${p.weak || ''} sell</span>
       ${legs}
       ${g ? `<span style="color:#64748b;font-size:11px;margin-left:10px">· gap since setup ${g}</span>` : ''}
@@ -1515,7 +1523,7 @@ function bosAlertEmail(data) {
   // Unique time stamp per send so Gmail never folds two alerts into one thread.
   const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
   const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
-  const subject = `⚡ ${n} Inverted Flow setup alert${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
+  const subject = `${n} Inverted Flow setup alert${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
 
   return {
     subject,
@@ -1524,7 +1532,7 @@ function bosAlertEmail(data) {
       <p class="sub">${_fmtEat(data.asOfUtc)} · recent daily BoS + trend-direction H1 BoS · both legs fast for themselves (≥ 1.0× relative speed) · ranked by relative speed</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one). A pair is flagged — the same gate as the 8-Index Compare list — when ALL of the following hold: (1) a recent DAILY break of structure in the lean direction — a daily candle (00:00–24:00 EAT) closed above the previous day's high for a buy, or below the previous day's low for a sell, within the last 7 EAT days (the "Daily BoS" badge; today's forming day counts); (2) a break of structure in the lean direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (H1 is required — an H4 break on its own does not qualify); AND (3) its confirmation speed qualifies — BOTH supporting currencies' latest Renko brick confirmed at least as fast as that currency's own median comparable brick, i.e. effective relative speed ≥ 1.0× (the "relative speed" badge is the slower of the two legs; "buy"/"sell" show each leg). Pairs are ordered by relative speed, fastest-for-themselves first. "Gap since setup" is the signed relative LOG return of the two indices since the setup began (log basis points, baseline-invariant), shown for context — it does not gate the alert. Confirmation speed is an observed feature measured over trading time (weekend/closure gaps stripped); trading performance is UNVALIDATED. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one). A pair is flagged — the same gate as the 8-Index Compare list — when ALL of the following hold: (1) a recent DAILY break of structure in the lean direction — a daily candle (00:00–24:00 EAT) closed above the previous day's high for a buy, or below the previous day's low for a sell, within the last 7 EAT days (the "Daily BoS" badge; today's forming day counts); an extra badge ("H1 &gt; PDH" / "H1 &lt; PDL") appears when TODAY's forming daily candle has already broken the previous weekday's high (buy) or low (sell) on an H1 close — a badge only, not part of the gate; (2) a break of structure in the lean direction on the H1 (the latest closed H1 candle broke its prior-2-candle range), optionally confirmed on the H4 as well (H1 is required — an H4 break on its own does not qualify); AND (3) its confirmation speed qualifies — BOTH supporting currencies' latest Renko brick confirmed at least as fast as that currency's own median comparable brick, i.e. effective relative speed ≥ 1.0× (the "relative speed" badge is the slower of the two legs; "buy"/"sell" show each leg). Pairs are ordered by relative speed, fastest-for-themselves first. "Gap since setup" is the signed relative LOG return of the two indices since the setup began (log basis points, baseline-invariant), shown for context — it does not gate the alert. Confirmation speed is an observed feature measured over trading time (weekend/closure gaps stripped); trading performance is UNVALIDATED. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }
