@@ -416,7 +416,7 @@
       grid.appendChild(card);
     });
     host.innerHTML='';
-    // 1) pairs ranked by relative confirmation speed — on top
+    // 1) pairs ranked by colour + relative speed + 6h movement — on top
     var pr=buildPairStrength(d); if(pr) host.appendChild(pr);
     // 2) currency strength section (title + meta + coverage) — below the table
     var chead=document.createElement('div'); chead.className='cmpHead';
@@ -599,19 +599,21 @@
     var ranked=(ps?ps.rankedRel:allRows.filter(function(r){return r.speedRankable;})).filter(passBos);
     var unranked=(ps?ps.unranked:allRows.filter(function(r){return !r.speedRankable;})).filter(passBos);
     if(bosOnly){ nBosHidden=(allRows.length)-(ranked.length+unranked.length); }
-    var scoreOf=function(r){ return r.pairSpeedScore||0; };
+    // bar + ordering reflect the COMBINED score (relative speed lifted by favourable 6h movement);
+    // fall back to the plain speed score for any row that has no movement reading.
+    var scoreOf=function(r){ return (r.combinedScore!=null?r.combinedScore:r.pairSpeedScore)||0; };
     var maxBar=1;
     ranked.forEach(function(r){ var v=scoreOf(r); if(v>maxBar)maxBar=v; });
 
     var wrap=document.createElement('div');wrap.className='pairrank';
-    // header: title + H1-BoS filter (relative speed is the only ordering)
-    var h='<h3>Pairs ranked by colour + relative speed'
+    // header: title + H1-BoS filter (ordered by colour + speed + 6h movement)
+    var h='<h3>Pairs ranked by colour + speed + 6h movement'
       +'<label class="flt" title="Show only setups with an H1 (or H1+H4) break of structure in the lean direction"><input type="checkbox" id="bosOnlyChk"'+(bosOnly?' checked':'')+'> H1 BoS only</label>'
       +'</h3>';
     // notes
     var notes=[];
     if(nNoSetup>0) notes.push('<b class="hid">'+nNoSetup+' pair'+(nNoSetup===1?'':'s')+' without an active setup</b> — the two currencies'+"'"+' current Renko bricks are not pointing opposite ways (or a currency has no confirmed brick yet).');
-    notes.push('Ordered by <b>pair speed score</b> = the <b>slower</b> leg'+"'"+'s <b>effective relative speed</b> (its latest confirmed brick speed ÷ that currency'+"'"+'s own median comparable-event speed, slowed as the forming brick ages) — most unusually-fast-for-itself first. Speed is an <b>observed feature</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b>; a brick spanning a market closure (⚑) is ranked on <b>closure-adjusted trading time</b> — the weekend/data gap is stripped out. The signed gap and its momentum are shown as context.');
+    notes.push('Ordered by <b>relative speed × favourable movement</b>: the <b>slower</b> leg'+"'"+'s <b>effective relative speed</b> (its latest confirmed brick speed ÷ that currency'+"'"+'s own median comparable-event speed, slowed as the forming brick ages — most unusually-fast-for-itself first), <b>lifted by the pair'+"'"+'s favourable 6-hour price move</b> (its own real candles, close vs close 6h earlier). So a fast pair that is also <b>travelling</b> outranks a fast-but-stuck one; a move <b>against</b> the setup gives no lift. Speed and movement are <b>observed features</b>; trading performance is <b>unvalidated</b>. Duration = <b>elapsed clock time</b>; a brick spanning a market closure (⚑) is ranked on <b>closure-adjusted trading time</b>. The signed gap and its momentum are shown as context.');
     if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H1 BoS hidden</b> by the filter.');
     if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
 
@@ -627,10 +629,11 @@
       +'<th title="Sell currency — its index Renko brick is red (down)">Sell&nbsp;▼</th>'
       +'<th class="num" title="Buy leg: effective RELATIVE confirmation speed = its latest confirmed brick speed ÷ its own median comparable-event speed, slowed as the forming brick ages. Hover a value for the breakdown.">Buy&nbsp;spd</th>'
       +'<th class="num" title="Sell leg: effective relative confirmation speed (as the buy leg).">Sell&nbsp;spd</th>'
-      +'<th class="num" title="Pair speed score = min(buy, sell) effective relative speed — the slower supporting leg, so one fast currency cannot mask a stalled opposite leg. The ranking key.">Score</th>'
+      +'<th class="num" title="Pair speed score = min(buy, sell) effective relative speed — the slower supporting leg, so one fast currency cannot mask a stalled opposite leg. The speed pillar of the combined ranking.">Rel&nbsp;spd</th>'
+      +'<th class="num" title="Net price move of the PAIR over the last 6 hours, from its own real candles (close vs close 6h earlier), signed by actual quote direction (▲ rose / ▼ fell). Tinted green when the move agrees with the setup, red when against. A favourable move lifts the ranking; a move against it gives no lift. Context + a ranking input.">6h&nbsp;move</th>'
       +'<th class="num" title="Signed gap since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)] log basis points. Baseline-invariant. Context only.">Gap&nbsp;(log&nbsp;bps)</th>'
       +'<th class="num" title="Change in the gap over the trailing hour — improving (▲) or deteriorating (▼), log bps. For a setup younger than 1h the window is clamped to the setup start, so the per-row label shows the true span.">Δ&nbsp;since&nbsp;setup</th>'
-      +'<th style="width:16%" title="Relative speed score shown as a bar (longer = faster for itself).">&nbsp;</th></tr></thead>';
+      +'<th style="width:16%" title="Combined ranking score = relative speed × (1 + favourable 6h move %), shown as a bar (longer = faster for itself AND travelling in the setup direction).">&nbsp;</th></tr></thead>';
     h+='<table class="ptbl">'+cols+'<tbody>';
     var rowHtml=function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
@@ -648,22 +651,28 @@
       var bage=(r.buySpeed&&r.buySpeed.ageMs!=null)?('<span class="age">'+durStr(r.buySpeed.ageMs)+'</span>'):'';
       var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
       var sVal=r.pairSpeedScore;
-      var score=(sVal!=null)?('<td class="num spd '+relCls(sVal)+'" style="font-weight:800" title="min(buy, sell) effective relative speed = the slower leg.">'+fmtRel(sVal)+'</td>'):'<td class="num spd na" title="one leg has no complete speed measurement">—</td>';
+      var score=(sVal!=null)?('<td class="num spd '+relCls(sVal)+'" style="font-weight:800" title="min(buy, sell) effective relative speed = the slower leg (the speed pillar).">'+fmtRel(sVal)+'</td>'):'<td class="num spd na" title="one leg has no complete speed measurement">—</td>';
+      var mv=r.move6hPct;
+      var moveCell;
+      if(mv==null){ moveCell='<td class="num" style="opacity:.5" title="not enough recent candles for a 6h move">—</td>'; }
+      else{ var mup=mv>0, aligned=(r.leanUp?mv>0:mv<0), mcol=aligned?'var(--up)':(mv===0?'inherit':'var(--dn)'), marr=mup?'▲ ':(mv<0?'▼ ':'~ ');
+        var mtip='Pair net price move over the last 6h (real candles), by actual direction — '+(aligned?'WITH':'AGAINST')+' the '+(r.leanUp?'LONG':'SHORT')+' setup. Favourable movement lifts the ranking.';
+        moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+impBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
-        +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score
+        +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+moveCell
         +'<td class="num" style="color:'+gcol+';font-weight:700">'+gstr+'</td>'
         +'<td class="num mom '+momCls+'" title="'+esc(momTip)+'">'+momStr+'</td>'
         +'<td><span class="bar" style="width:'+barv+'%;background:var(--accent)"></span></td></tr>';
     };
-    if(!ranked.length){ h+='<tr><td colspan="10" class="noalign">No opposing-colour setup with a complete speed measurement'+(bosOnly?' and an H1 BoS':'')+' right now.</td></tr>'; }
+    if(!ranked.length){ h+='<tr><td colspan="11" class="noalign">No opposing-colour setup with a complete speed measurement'+(bosOnly?' and an H1 BoS':'')+' right now.</td></tr>'; }
     ranked.forEach(function(r,i){ h+=rowHtml(r,i); });
     // Unranked group: eligible opposing-colour setups whose speed is incomplete.
     if(unranked.length){
-      h+='<tr class="grouphd"><td colspan="10">Unranked — opposing-colour setups without a complete speed measurement ('+unranked.length+')</td></tr>';
+      h+='<tr class="grouphd"><td colspan="11">Unranked — opposing-colour setups without a complete speed measurement ('+unranked.length+')</td></tr>';
       unranked.forEach(function(r,i){ h+=rowHtml(r,i); });
     }
     h+='</tbody></table>';

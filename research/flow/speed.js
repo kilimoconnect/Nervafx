@@ -214,36 +214,60 @@ function pairScore(buyRec, sellRec, field) {
 }
 function pairSpeedScore(buyRec, sellRec) { return pairScore(buyRec, sellRec, 'effectiveRelative'); }
 
+// A single pair's favourable-move boost is clamped here so a data glitch (a stray huge % move) cannot
+// run away with the ranking. 2.0 = a 2-percentage-point favourable 6h move already caps the lift at ×3.
+const MOVE_BOOST_CAP_PCT = 2.0;
+
 /**
- * Augment gap-ranked setup rows (from rankedSetups) with per-leg speed and the pair RELATIVE speed score,
- * then split into the speed-ranked group and the unranked group, pre-sorting the ranked group.
+ * Augment gap-ranked setup rows (from rankedSetups) with per-leg speed, the pair RELATIVE speed score,
+ * the pair's recent price MOVEMENT, and a combined ranking score; then split into the ranked and unranked
+ * groups, pre-sorting the ranked group.
  *   rows        [{ pair, strong(=buy/green), weak(=sell/red), leanUp, gap, gapDelta, ... }]
  *   speedByCcy  { CCY: currencySpeed summary }
+ *   moveByPair  { 'EUR_USD': { pct, lastMs, refMs, spanMs, full } }  signed net 6h price move % of the
+ *               pair (close vs close 6h earlier, by actual quote direction). Optional.
  * Each row gains: buySpeed, sellSpeed (speedView slices), pairSpeedScore (min effective relative),
- *                 meanEffectiveRelative, speedRankable (both legs rankable).
+ *                 meanEffectiveRelative, speedRankable, move6hPct (signed), moveAlignedPct (+ = with the
+ *                 setup), move6h (the raw slice), combinedScore.
+ *
+ * combinedScore = pairSpeedScore × (1 + clamp(max(0, favourable 6h move %), 0, CAP)). Relative speed is
+ * the backbone; FAVOURABLE recent travel lifts it, so a fast pair that is also moving ranks above a
+ * fast-but-stuck one. Movement AGAINST the setup gives no lift (never below the speed-only score).
+ *
  * Returns { rows, rankedRel, unranked }:
- *   rankedRel — ranked group: pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
+ *   rankedRel — ranked group: combinedScore ↓ → pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
  *   unranked  — a leg without a complete/valid speed; gap ↓ → pair (so the group is still sensible).
  */
-function attachPairSpeed(rows, speedByCcy) {
+function attachPairSpeed(rows, speedByCcy, moveByPair) {
   speedByCcy = speedByCcy || {};
+  moveByPair = moveByPair || {};
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
     const speedRankable = relScore != null;
     const meanRel = speedRankable ? (buyRec.effectiveRelative + sellRec.effectiveRelative) / 2 : null;
+    const mv = moveByPair[r.pair] || null;
+    const movePct = (mv && isFinite(mv.pct)) ? mv.pct : null;                       // signed, quote direction
+    const moveAlignedPct = (movePct == null) ? null : (r.leanUp ? movePct : -movePct); // + = with the setup
+    let combinedScore = null;
+    if (speedRankable) {
+      const boost = (moveAlignedPct == null) ? 0 : Math.min(MOVE_BOOST_CAP_PCT, Math.max(0, moveAlignedPct));
+      combinedScore = relScore * (1 + boost);
+    }
     return {
       ...r,
       buySpeed: speedView(buyRec), sellSpeed: speedView(sellRec),
       pairSpeedScore: relScore,
       meanEffectiveRelative: meanRel, speedRankable,
+      move6hPct: movePct, moveAlignedPct, move6h: mv, combinedScore,
     };
   });
   const byGap = (a, b) => (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
   const rankedRel = out.filter((r) => r.speedRankable).sort((a, b) =>
-    (b.pairSpeedScore - a.pairSpeedScore) || (b.meanEffectiveRelative - a.meanEffectiveRelative) || byGap(a, b));
+    (b.combinedScore - a.combinedScore) || (b.pairSpeedScore - a.pairSpeedScore)
+    || (b.meanEffectiveRelative - a.meanEffectiveRelative) || byGap(a, b));
   const unranked = out.filter((r) => !r.speedRankable).sort(byGap);
   return { rows: out, rankedRel, unranked };
 }
 
-module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, attachPairSpeed, median };
+module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, attachPairSpeed, median, MOVE_BOOST_CAP_PCT };

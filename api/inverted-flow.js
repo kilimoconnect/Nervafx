@@ -333,6 +333,24 @@ async function loadContinuousIndexBuilt(sb, asOfMs) {
 // signed gap-since-setup pair ranking) at a cutoff. Shared by the GET handler and the BoS email-alert
 // cron so both see exactly the same set. Returns { available:false, reason } or { available:true,
 // built, baselineMs, cutoffMs, step, structures, bos, panels, ranking, pairRows }.
+// Net directional price move of a pair over a trailing window, as a SIGNED % (close now vs close
+// ~windowMs earlier), from its own real candles. Causal: only candles that have COMPLETED at/before the
+// cutoff (a candle's stored time is its OPEN, so it closes at openMs + intMs). If the window predates the
+// earliest available candle, the span is measured from the earliest one (a partial window, flagged
+// full:false). Returns null when fewer than two usable candles exist or the reference close is invalid.
+function netMovePct(candles, cutoffMs, windowMs, intMs) {
+  const done = (candles || []).filter((c) => (c.openMs + intMs) <= cutoffMs && isFinite(c.close));
+  if (done.length < 2) return null;
+  const last = done[done.length - 1];
+  const refTime = last.openMs - windowMs;
+  let ref = null;
+  for (let i = done.length - 1; i >= 0; i--) { if (done[i].openMs <= refTime) { ref = done[i]; break; } }
+  if (!ref) ref = done[0];
+  if (!(ref.close > 0) || ref.openMs === last.openMs) return null;
+  const spanMs = last.openMs - ref.openMs;
+  return { pct: (last.close - ref.close) / ref.close * 100, lastMs: last.openMs + intMs, refMs: ref.openMs, spanMs, full: spanMs >= (windowMs - intMs) };
+}
+
 async function computeCompareData(sb, q, asOfMs) {
   // Continuous engine: a FIXED lookback from the cutoff (no sliding/daily baseline). ?asOf sets the
   // replay cutoff; ?date/?days/?since no longer reshape the compare engine (chart display only).
@@ -440,9 +458,17 @@ async function computeCompareData(sb, q, asOfMs) {
   //                    this matches the opposing-brick setups until a real reversal confirms.
   const pairRows = rankedSetups(series, structures, bos);
   const pairRowsGated = rankedSetups(series, structures, bos, formingDirs);
-  // Colour + SPEED pair ranking: augment the gated gap rows with each leg's effective relative speed and
-  // the pair speed score (the slower leg), split into the speed-ranked group and the unranked group.
-  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy);
+  // Recent price MOVEMENT per pair: the pair's own net close-to-close move over the trailing 6 hours,
+  // from its real M15 candles (causal — only candles completed at/before the cutoff). Signed by actual
+  // quote direction. Feeds the combined colour + speed + movement ranking (a favourable move lifts a
+  // pair above a fast-but-stuck one).
+  const SIXH_MS = 6 * H1_MS;
+  const move6hByPair = {};
+  PAIRS.forEach((p) => { const m = netMovePct(by[p], cutoffMs, SIXH_MS, M15_MS); if (m) move6hByPair[p] = m; });
+  // Colour + SPEED + MOVEMENT pair ranking: augment the gated gap rows with each leg's effective relative
+  // speed, the pair speed score (the slower leg), the 6h move, and the combined ranking score; split into
+  // the ranked group and the unranked group.
+  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair);
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 

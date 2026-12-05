@@ -187,6 +187,41 @@ test('rankedRel orders by pair relative speed score (slower leg), then mean, the
   assert.ok(rankedRel[0].pairSpeedScore > rankedRel[1].pairSpeedScore);
 });
 
+test('favourable 6h movement lifts the ranking; a move against the setup gives no lift', () => {
+  // Four currencies with IDENTICAL fast speed → equal pair speed score for every pair below.
+  const mk = () => currencySpeed(upStream([10, 10, 10, 10, 10, 2]), { step: S, cutoffMs: upStream([10, 10, 10, 10, 10, 2]).lastMs, minPrior: 5 });
+  const A = mk(), B = mk(), C = mk(), D = mk(), E = mk(), F = mk();
+  const speedByCcy = { A, B, C, D, E, F };
+  const rows = [
+    { pair: 'A_B', strong: 'A', weak: 'B', leanUp: true, dir: 'up', gap: 5, bos: null },   // LONG, moves up (with)
+    { pair: 'C_D', strong: 'C', weak: 'D', leanUp: true, dir: 'up', gap: 5, bos: null },   // LONG, stuck
+    { pair: 'E_F', strong: 'E', weak: 'F', leanUp: true, dir: 'up', gap: 5, bos: null },   // LONG, moves down (against)
+  ];
+  const moveByPair = {
+    A_B: { pct: 0.5 },     // +0.5% with the LONG setup → boost 0.5 → combined = score × 1.5
+    C_D: { pct: 0.0 },     // no move → combined = score × 1
+    E_F: { pct: -0.8 },    // price fell on a LONG setup → against → no lift
+  };
+  const { rankedRel, rows: aug } = attachPairSpeed(rows, speedByCcy, moveByPair);
+  const base = aug.find((r) => r.pair === 'C_D').pairSpeedScore;
+  // The favourable mover ranks first; the against-mover is NOT lifted (equal to the stuck one, tie-broken by pair).
+  assert.strictEqual(rankedRel[0].pair, 'A_B', 'favourable 6h move ranks the pair first');
+  const ab = aug.find((r) => r.pair === 'A_B');
+  assert.ok(Math.abs(ab.combinedScore - base * 1.5) < 1e-9, 'combined = speed × (1 + favourable move %)');
+  assert.strictEqual(ab.moveAlignedPct, 0.5);
+  const ef = aug.find((r) => r.pair === 'E_F');
+  assert.strictEqual(ef.moveAlignedPct, -0.8, 'alignment is leanUp ? pct : -pct');
+  assert.ok(Math.abs(ef.combinedScore - base) < 1e-9, 'a move against the setup gives no lift (not a penalty)');
+  // A SHORT setup: price FALLING is favourable, so the sign flips.
+  const shortRows = [{ pair: 'A_B', strong: 'A', weak: 'B', leanUp: false, dir: 'down', gap: 5, bos: null }];
+  const shortAug = attachPairSpeed(shortRows, speedByCcy, { A_B: { pct: -0.4 } }).rows[0];
+  assert.ok(Math.abs(shortAug.moveAlignedPct - 0.4) < 1e-12, 'SHORT + price down → aligned positive');
+  assert.ok(Math.abs(shortAug.combinedScore - base * 1.4) < 1e-9);
+  // The boost is clamped so a glitch move cannot run away.
+  const cap = attachPairSpeed([{ pair: 'A_B', strong: 'A', weak: 'B', leanUp: true, dir: 'up', gap: 5, bos: null }], speedByCcy, { A_B: { pct: 99 } }).rows[0];
+  assert.ok(Math.abs(cap.combinedScore - base * (1 + 2.0)) < 1e-9, 'favourable-move boost capped at CAP');
+});
+
 test('median helper handles odd/even and ignores non-finite', () => {
   assert.strictEqual(median([3, 1, 2]), 2);
   assert.strictEqual(median([4, 1, 2, 3]), 2.5);
