@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { dailyBos, dailyCandles } = require('../../research/flow/dailyBos');
+const { dailyBos, dailyCandles, currentDayBreakH1 } = require('../../research/flow/dailyBos');
 
 const M15 = 900000;
 const DAY = 86400000;
@@ -103,6 +103,25 @@ test('Saturday and Sunday EAT days never appear as daily candles', () => {
   const weekdays = days.map((d) => new Date(d.dayMs + EAT).getUTCDay());
   assert.ok(weekdays.every((w) => w !== 0 && w !== 6), 'no Sat(6)/Sun(0) candles');
   assert.strictEqual(days.length, 2, 'only Friday and Monday survive');
+});
+
+test('currentDayBreakH1: today breaks the previous weekday high/low on an H1 close', () => {
+  const FRI = MON - 3 * DAY;   // Fri 27th; Sat/Sun skipped → Monday's previous weekday is Friday
+  const fri = dayCandles(FRI, { open: 1.9753, high: 1.9770, low: 1.9645, close: 1.9699 });  // high 1.9770 / low 1.9645
+  // Today's (Monday, forming) H1 closes, each its own M15 bar early in the EAT day.
+  const mon = (closes) => closes.map((c, i) => ({ openMs: MON + i * M15, open: c, high: c, low: c, close: c }));
+  const cut = MON + 10 * M15;   // Monday still forming, after those bars
+  // Up: an intraday close 1.9785 ABOVE Friday's high 1.9770.
+  const up = currentDayBreakH1(fri.concat(mon([1.9760, 1.9785, 1.9775])), cut, M15);
+  assert.ok(up && up.up === true && up.down === false, 'today broke the previous weekday high');
+  assert.ok(up.upClose > up.prevHigh && Math.abs(up.prevHigh - 1.9770) < 1e-9);
+  // Inside Friday's range → no break → null (no badge).
+  assert.strictEqual(currentDayBreakH1(fri.concat(mon([1.9700, 1.9710, 1.9705])), cut, M15), null, 'inside-range → no badge');
+  // Down: an intraday close 1.9635 BELOW Friday's low 1.9645.
+  const dn = currentDayBreakH1(fri.concat(mon([1.9660, 1.9635, 1.9640])), cut, M15);
+  assert.ok(dn && dn.down === true && dn.up === false, 'today broke the previous weekday low');
+  // Cutoff on a weekend (Saturday) → no current trading day → null.
+  assert.strictEqual(currentDayBreakH1(fri.concat(mon([1.9785])), FRI + DAY + 5 * M15, M15), null, 'Saturday cutoff → null');
 });
 
 test('a break older than the lookback window is not used', () => {

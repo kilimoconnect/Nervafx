@@ -87,4 +87,38 @@ function dailyBos(candles, cutoffMs, opts) {
   return null;
 }
 
-module.exports = { dailyBos, dailyCandles };
+/**
+ * Has the CURRENT (forming) EAT weekday broken the PREVIOUS weekday candle, detected on an H1 CLOSE?
+ * Independent of the daily-close gate above — this is a live "today broke yesterday's level" badge.
+ *   up   = an H1 candle TODAY closed ABOVE the previous weekday's HIGH
+ *   down = an H1 candle TODAY closed BELOW the previous weekday's LOW
+ * Pass H1 candles. Returns null if the cutoff falls on a weekend, there is no previous weekday, today has no
+ * H1 close yet, or nothing is broken. A volatile day can break both ways (up and down both true).
+ *   { up, down, curDayMs, prevDayMs, prevHigh, prevLow, upClose, downClose }
+ */
+function currentDayBreakH1(candles, cutoffMs, intMs) {
+  intMs = intMs || 3600000;
+  const curDay = dayStart(cutoffMs);
+  if (isEatWeekend(curDay)) return null;                 // cutoff on a weekend → no current trading day
+  const days = dailyCandles(candles, cutoffMs, intMs);   // EAT weekday daily candles incl. the forming day
+  let ci = -1;
+  for (let i = days.length - 1; i >= 0; i--) { if (days[i].dayMs === curDay) { ci = i; break; } }
+  if (ci < 1) return null;                               // no current-day candle, or no previous weekday
+  const prev = days[ci - 1];
+  // Today's extreme H1 closes (only H1 bars that opened on curDay and have closed at/before the cutoff).
+  let maxC = -Infinity, minC = Infinity, has = false;
+  (candles || []).forEach((c) => {
+    if (!isFinite(c.close)) return;
+    if ((c.openMs + intMs) > cutoffMs) return;
+    if (dayStart(c.openMs) !== curDay) return;
+    if (c.close > maxC) maxC = c.close;
+    if (c.close < minC) minC = c.close;
+    has = true;
+  });
+  if (!has) return null;
+  const up = maxC > prev.high, down = minC < prev.low;
+  if (!up && !down) return null;
+  return { up, down, curDayMs: curDay, prevDayMs: prev.dayMs, prevHigh: prev.high, prevLow: prev.low, upClose: up ? maxC : null, downClose: down ? minC : null };
+}
+
+module.exports = { dailyBos, dailyCandles, currentDayBreakH1 };
