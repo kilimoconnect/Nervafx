@@ -490,7 +490,23 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'GET only' });
   try {
     const q = req.query || {};
-    const asOfMs = Math.min(parseMs(q.asOf, Date.now()), Date.now());
+    // Anchor the LIVE cutoff to the latest STORED data, not the wall clock. The engine's rolling 45-day
+    // window — and the Renko baseline anchored at its start — hangs off the cutoff. When the feed is
+    // behind the clock (weekends, a stalled sync, or simply the minutes between M15 closes), using
+    // Date.now() started the window days past the newest candle, so LIVE and a replay pinned to that
+    // newest candle computed from DIFFERENT window starts → different baseline → different bricks,
+    // directions and pp cards for the very same market state. Anchoring to the latest M15 close makes
+    // LIVE identical to replay-at-latest while keeping the window fully dynamic (no fixed start date):
+    // every date, live or replayed, rolls its own 45-day window off its own cutoff.
+    let liveCutoff = Date.now();
+    if (q.asOf == null || q.asOf === '') {
+      try {
+        const { data } = await getClient().from('backtest_candles').select('time').eq('timeframe', 'M15').order('time', { ascending: false }).limit(1);
+        const t = data && data[0] && Date.parse(data[0].time);
+        if (isFinite(t)) liveCutoff = t + M15_MS;   // completion time of the latest stored M15 candle
+      } catch (_) { /* unreachable DB → fall back to the wall clock */ }
+    }
+    const asOfMs = Math.min(parseMs(q.asOf, liveCutoff), Date.now());
     const mode = (q.mode === 'sim') ? 'sim' : 'close';
     const view = (q.view === 'compare') ? 'compare' : (q.view === 'participation') ? 'participation' : (q.view === 'candles' ? 'candles' : 'single');
 
