@@ -365,6 +365,9 @@ function alertable(rows, opts) {
       // Badge only (no gate): has TODAY's forming daily candle broken the PREVIOUS weekday's high/low on
       // an H1 close? { up, down } (or null). Rendered in the email as an "H1 > PDH" / "H1 < PDL" pill.
       h1Break: r.h1DayBreak || null,
+      // Badge only (no gate): has THIS EAT week broken the PREVIOUS week's high/low on an H4 close?
+      // { up, down } (or null). Rendered in the email as an "H4 > PWH" / "H4 < PWL" pill.
+      weekBreak: r.weekBreak || null,
       relative: r.pairSpeedScore,
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
