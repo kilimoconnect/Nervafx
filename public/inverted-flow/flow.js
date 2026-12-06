@@ -637,14 +637,16 @@
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var srcs=bosSrcs(r);
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H4 is required; H1 only rides along with H4 — never H1 alone.">'+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
-      // Badge only (no gate): has TODAY's forming daily candle broken the PREVIOUS weekday's high/low on an H1 close?
+      // Badge only (no gate). Shown ONLY when the break is ALIGNED with the pair's trend (lean): a LONG
+      // (leanUp) shows the up break, a SHORT shows the down break — a counter-trend break is hidden.
+      // TODAY's forming daily candle vs the PREVIOUS weekday's high/low on an H1 close.
       var hb=r.h1DayBreak, hbBadge='';
-      if(hb&&hb.up) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">H1 &gt; PDH ▲</span>';
-      if(hb&&hb.down) hbBadge+=' <span class="bos dn" title="Today’s candle broke the PREVIOUS weekday LOW on an H1 close ('+Number(hb.downClose).toFixed(5)+' &lt; prev-day low '+Number(hb.prevLow).toFixed(5)+').">H1 &lt; PDL ▼</span>';
-      // Badge only (no gate): has THIS week broken the PREVIOUS week's high/low on an H4 close? (PWH/PWL)
+      if(hb&&hb.up&&r.leanUp) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">H1 &gt; PDH ▲</span>';
+      if(hb&&hb.down&&!r.leanUp) hbBadge+=' <span class="bos dn" title="Today’s candle broke the PREVIOUS weekday LOW on an H1 close ('+Number(hb.downClose).toFixed(5)+' &lt; prev-day low '+Number(hb.prevLow).toFixed(5)+').">H1 &lt; PDL ▼</span>';
+      // THIS week vs the PREVIOUS week's high/low on an H4 close (PWH/PWL), same trend-alignment rule.
       var wk=r.weekBreak, wkBadge='';
-      if(wk&&wk.up) wkBadge+=' <span class="bos up" title="This week broke the PREVIOUS week HIGH on an H4 close ('+Number(wk.upClose).toFixed(5)+' &gt; prev-week high '+Number(wk.prevHigh).toFixed(5)+').">H4 &gt; PWH ▲</span>';
-      if(wk&&wk.down) wkBadge+=' <span class="bos dn" title="This week broke the PREVIOUS week LOW on an H4 close ('+Number(wk.downClose).toFixed(5)+' &lt; prev-week low '+Number(wk.prevLow).toFixed(5)+').">H4 &lt; PWL ▼</span>';
+      if(wk&&wk.up&&r.leanUp) wkBadge+=' <span class="bos up" title="This week broke the PREVIOUS week HIGH on an H4 close ('+Number(wk.upClose).toFixed(5)+' &gt; prev-week high '+Number(wk.prevHigh).toFixed(5)+').">H4 &gt; PWH ▲</span>';
+      if(wk&&wk.down&&!r.leanUp) wkBadge+=' <span class="bos dn" title="This week broke the PREVIOUS week LOW on an H4 close ('+Number(wk.downClose).toFixed(5)+' &lt; prev-week low '+Number(wk.prevLow).toFixed(5)+').">H4 &lt; PWL ▼</span>';
       var d2=(r.gapDelta==null)?null:Number(r.gapDelta);
       var win=momWinMs(r), winS=momWinStr(win), young=(win<IMPROVE_WIN_MS-1000);
       var improving=(d2!=null&&d2>=IMPROVE_MIN);

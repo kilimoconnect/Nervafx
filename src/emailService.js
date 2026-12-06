@@ -1498,9 +1498,10 @@ function bosAlertEmail(data) {
     const dailyTag = p.daily
       ? pill(p.daily === 'up' ? '#22c55e' : '#ef4444', `Daily BoS ${p.daily === 'up' ? '▲' : '▼'}`) : '';
     // Badge only (no gate): TODAY's forming daily candle broke the previous weekday's high/low on an H1 close.
+    // Shown ONLY when aligned with the trend — an up break on a buy, a down break on a sell; else hidden.
     let h1BreakTag = '';
-    if (p.h1Break && p.h1Break.up) h1BreakTag += pill('#22c55e', 'H1 &gt; PDH ▲');
-    if (p.h1Break && p.h1Break.down) h1BreakTag += pill('#ef4444', 'H1 &lt; PDL ▼');
+    if (p.h1Break && p.h1Break.up && up) h1BreakTag += pill('#22c55e', 'H1 &gt; PDH ▲');
+    if (p.h1Break && p.h1Break.down && !up) h1BreakTag += pill('#ef4444', 'H1 &lt; PDL ▼');
     // Intraday BoS timeframes (H1, or H1+H4) in the lean direction.
     const bosTag = (Array.isArray(p.sources) && p.sources.length)
       ? pill(color, `${p.sources.join('+')} BoS ${arrow}`) : '';
