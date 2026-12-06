@@ -641,6 +641,10 @@
       var hb=r.h1DayBreak, hbBadge='';
       if(hb&&hb.up) hbBadge+=' <span class="bos up" title="Today’s candle broke the PREVIOUS weekday HIGH on an H1 close ('+Number(hb.upClose).toFixed(5)+' &gt; prev-day high '+Number(hb.prevHigh).toFixed(5)+').">H1 &gt; PDH ▲</span>';
       if(hb&&hb.down) hbBadge+=' <span class="bos dn" title="Today’s candle broke the PREVIOUS weekday LOW on an H1 close ('+Number(hb.downClose).toFixed(5)+' &lt; prev-day low '+Number(hb.prevLow).toFixed(5)+').">H1 &lt; PDL ▼</span>';
+      // Badge only (no gate): has THIS week broken the PREVIOUS week's high/low on an H4 close? (PWH/PWL)
+      var wk=r.weekBreak, wkBadge='';
+      if(wk&&wk.up) wkBadge+=' <span class="bos up" title="This week broke the PREVIOUS week HIGH on an H4 close ('+Number(wk.upClose).toFixed(5)+' &gt; prev-week high '+Number(wk.prevHigh).toFixed(5)+').">H4 &gt; PWH ▲</span>';
+      if(wk&&wk.down) wkBadge+=' <span class="bos dn" title="This week broke the PREVIOUS week LOW on an H4 close ('+Number(wk.downClose).toFixed(5)+' &lt; prev-week low '+Number(wk.prevLow).toFixed(5)+').">H4 &lt; PWL ▼</span>';
       var d2=(r.gapDelta==null)?null:Number(r.gapDelta);
       var win=momWinMs(r), winS=momWinStr(win), young=(win<IMPROVE_WIN_MS-1000);
       var improving=(d2!=null&&d2>=IMPROVE_MIN);
@@ -662,7 +666,7 @@
         moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+impBadge+'</td>'
+        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
         +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+moveCell

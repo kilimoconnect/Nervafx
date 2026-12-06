@@ -238,12 +238,13 @@ const MOVE_BOOST_CAP_PCT = 2.0;
  *   rankedRel — ranked group: combinedScore ↓ → pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
  *   unranked  — a leg without a complete/valid speed; gap ↓ → pair (so the group is still sensible).
  */
-function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakByPair) {
+function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair) {
   speedByCcy = speedByCcy || {};
   moveByPair = moveByPair || {};
   const dailyGateOn = dailyBosByPair != null;   // when a map is supplied, the daily-BoS gate is enforced
   dailyBosByPair = dailyBosByPair || {};
   h1BreakByPair = h1BreakByPair || {};          // BADGE ONLY (today broke prev weekday on an H1 close); no gate
+  weekBreakByPair = weekBreakByPair || {};      // BADGE ONLY (this week broke prev week high/low on an H4 close); no gate
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
@@ -270,6 +271,7 @@ function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakBy
       move6hPct: movePct, moveAlignedPct, move6h: mv, combinedScore,
       dailyBos: dbos, dailyBosQualifies,
       h1DayBreak: h1BreakByPair[r.pair] || null,   // badge only — does not affect ranking or the gate
+      weekBreak: weekBreakByPair[r.pair] || null,  // badge only — this week vs prev-week high/low on an H4 close
     };
   });
   const byGap = (a, b) => (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);

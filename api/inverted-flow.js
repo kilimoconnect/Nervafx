@@ -35,7 +35,7 @@ const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observ
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
-const { dailyBos, currentDayBreakH1, dailyBosBars } = require('../research/flow/dailyBos');
+const { dailyBos, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -477,10 +477,14 @@ async function computeCompareData(sb, q, asOfMs) {
   // an H1 close? Computed from the pair's H1 candles. Surfaced per row as `h1DayBreak`.
   const h1BreakByPair = {};
   PAIRS.forEach((p) => { const hb = currentDayBreakH1(h1by[p], cutoffMs, H1_MS); if (hb) h1BreakByPair[p] = hb; });
+  // BADGE ONLY (does not gate): has THIS EAT week broken the PREVIOUS week's high/low on an H4 close?
+  // Computed from the pair's H4 bars. Surfaced per row as `weekBreak`.
+  const weekBreakByPair = {};
+  PAIRS.forEach((p) => { const wb = currentWeekBreakH4(h4by[p], cutoffMs, H4_MS); if (wb) weekBreakByPair[p] = wb; });
   // Colour + SPEED + MOVEMENT pair ranking, then the daily-BoS gate: augment the gated gap rows with each
   // leg's effective relative speed, the pair speed score (the slower leg), the 6h move, and the combined
   // ranking score; keep only pairs with a recent daily BoS in the trend direction; split ranked/unranked.
-  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair, h1BreakByPair);
+  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair);
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 

@@ -121,6 +121,57 @@ function currentDayBreakH1(candles, cutoffMs, intMs) {
   return { up, down, curDayMs: curDay, prevDayMs: prev.dayMs, prevHigh: prev.high, prevLow: prev.low, upClose: up ? maxC : null, downClose: down ? minC : null };
 }
 
+// EAT Monday-00:00 that starts the trading week containing `ms`. Weekends carry no FX candles, so a week
+// is simply Mon→Fri in EAT; a weekend ms maps to its own (just-finished) week's Monday.
+function eatWeekStart(ms) {
+  const ds = dayStart(ms);                                    // EAT midnight of the day
+  const dow = new Date(ds + EAT_OFFSET_MS).getUTCDay();       // 0=Sun … 6=Sat, in EAT
+  const sinceMon = (dow + 6) % 7;                             // Mon→0, Tue→1, … Sun→6
+  return ds - sinceMon * DAY_MS;
+}
+
+/**
+ * Has the CURRENT EAT week broken the PREVIOUS EAT week's high/low, confirmed on an H4 CLOSE? BADGE ONLY —
+ * this never gates the list. Pass H4 bars ({ openMs, high, low, close }); an H4 bar completes at openMs+intMs.
+ *   up   = an H4 bar THIS week closed ABOVE the previous week's HIGH (prev-week high = PWH)
+ *   down = an H4 bar THIS week closed BELOW the previous week's LOW  (prev-week low  = PWL)
+ * Only H4 bars CLOSED at/before the cutoff are used (no look-ahead). Returns null if there is no previous
+ * week, no current-week H4 close yet, or nothing is broken. A volatile week can break both ways.
+ *   { up, down, curWeekMs, prevWeekMs, prevHigh, prevLow, upClose, downClose }
+ */
+function currentWeekBreakH4(h4bars, cutoffMs, intMs) {
+  intMs = intMs || 4 * 3600000;
+  const cur = eatWeekStart(cutoffMs);
+  // Previous week's extremes = max high / min low of its completed H4 bars.
+  const weeks = new Map();
+  (h4bars || []).forEach((b) => {
+    if (!isFinite(b.close)) return;
+    if ((b.openMs + intMs) > cutoffMs) return;               // not yet closed at the cutoff — exclude
+    const w = eatWeekStart(b.openMs);
+    const m = weeks.get(w);
+    if (!m) weeks.set(w, { high: b.high, low: b.low });
+    else { if (b.high > m.high) m.high = b.high; if (b.low < m.low) m.low = b.low; }
+  });
+  let prevMs = -Infinity;
+  for (const w of weeks.keys()) { if (w < cur && w > prevMs) prevMs = w; }   // newest week strictly before cur
+  if (prevMs === -Infinity) return null;
+  const prev = weeks.get(prevMs);
+  // This week's extreme H4 closes (bars opened in the current week, closed at/before the cutoff).
+  let maxC = -Infinity, minC = Infinity, has = false;
+  (h4bars || []).forEach((b) => {
+    if (!isFinite(b.close)) return;
+    if ((b.openMs + intMs) > cutoffMs) return;
+    if (eatWeekStart(b.openMs) !== cur) return;
+    if (b.close > maxC) maxC = b.close;
+    if (b.close < minC) minC = b.close;
+    has = true;
+  });
+  if (!has) return null;
+  const up = maxC > prev.high, down = minC < prev.low;
+  if (!up && !down) return null;
+  return { up, down, curWeekMs: cur, prevWeekMs: prevMs, prevHigh: prev.high, prevLow: prev.low, upClose: up ? maxC : null, downClose: down ? minC : null };
+}
+
 /**
  * Per-bar daily-BoS DIRECTION aligned to `timelineMs` (ascending). For each timeline instant t it reports
  * the direction ('up'|'down'|null) of the MOST RECENT daily BoS within the last `lookback` EAT weekday
@@ -176,4 +227,4 @@ function dailyBosBars(candles, timelineMs, opts) {
   return out;
 }
 
-module.exports = { dailyBos, dailyCandles, currentDayBreakH1, dailyBosBars };
+module.exports = { dailyBos, dailyCandles, currentDayBreakH1, currentWeekBreakH4, dailyBosBars };
