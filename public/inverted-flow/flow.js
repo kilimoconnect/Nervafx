@@ -89,8 +89,9 @@
     candleTf: (function(){ var ok={'5m':1,'15m':1,'30m':1,'1H':1,'4H':1,'1D':1,'1W':1,'1M':1}; var q=qp('tf'); if(ok[q])return q; try{var s=localStorage.getItem('nfx_flow_tf'); if(ok[s])return s;}catch(e){} return '1H'; })(),
     alignedOnly: qp('aligned')==='0' ? false : true,
     // The 8-Index Compare pair table is always ranked by relative confirmation speed (the single system).
-    // bosOnly filters to H1-required BoS setups.
-    bosOnly: (function(){ try{return localStorage.getItem('nfx_flow_bosonly')==='1';}catch(e){} return false; })(),
+    // bosOnly filters to setups with an H4 (or H4+H1) BoS in the lean direction. Default TICKED (on); an
+    // explicit user choice ('0' or '1') is honoured, only the first-visit default is on.
+    bosOnly: (function(){ try{var v=localStorage.getItem('nfx_flow_bosonly'); if(v!=null) return v==='1';}catch(e){} return true; })(),
     zoom: 1,
     cursor: null,            // replay cursor (null = full)
     data: null, computed: null, play: null, speed: 4,
