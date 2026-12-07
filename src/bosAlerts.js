@@ -8,11 +8,12 @@
  * no separate schedule or secret). Emails the qualifying set — the SAME gate as the 8-Index Compare
  * list: a pair qualifies on (1) a recent trend-direction DAILY BoS (a day closed above the previous
  * day's high for a buy, below its low for a sell, within the last 7 EAT days), (2) a trend-direction
- * intraday H4 (or H4+H1) BoS, AND (3) both supporting legs' effective RELATIVE confirmation speed
- * ≥ 1.0× their own norm (fast for themselves) — to the admin-managed recipients. A send is TRIGGERED
- * when at least one qualifies for the EAT day (deduped so an unchanged list is not re-emailed every
- * tick), and the email then lists the FULL current set — so a pair that is still qualifying from an
- * earlier alert rides along whenever a new pair joins it.
+ * intraday H4 (or H4+H1) BoS — the SAME as the 8-Index Compare list plus an H4 BoS. (Confirmation speed
+ * is reported as a badge but no longer gates.) A send is TRIGGERED whenever at least one qualifying pair
+ * has not alerted in the last 4 HOURS (a rolling per-pair+direction reset — so the same setup can re-alert
+ * every 4h while it persists, but an unchanged list is not re-emailed every ~15-min tick). The email then
+ * lists the FULL current set — so a pair still qualifying from an earlier alert rides along when a new
+ * pair joins it, and the recipients are the admin-managed list.
  *
  * Research/notification only — no orders, no buy/sell signal, no profitability claim.
  */
@@ -23,6 +24,9 @@ const { sendBulk, bosAlertEmail } = require('./emailService');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
+
+// De-dup reset window: a pair+direction re-alerts once this long has passed since its last alert.
+const ALERT_RESET_MS = 4 * 60 * 60 * 1000;   // 4 hours
 
 // EAT (UTC+3) calendar day for a given instant, as YYYY-MM-DD.
 function eatDateStr(ms) {
@@ -67,14 +71,18 @@ async function runBosAlerts(sb, opts = {}) {
   const candidates = alertable((cd.pairSpeed && cd.pairSpeed.rows) || cd.pairRowsGated || cd.pairRows);
   if (!candidates.length) return finish({ ok: true, asOfUtc, candidates: 0, new: 0, reason: 'no qualifying pairs' });
 
-  // 2) De-dup against what already fired today (EAT): one alert per pair+direction per EAT day.
+  // 2) De-dup with a ROLLING 4-HOUR reset: a pair+direction re-alerts once 4h have passed since its last
+  //    alert (previously it was once per EAT day). "Seen" = anything alerted within the last 4h, read by
+  //    sent_at. The log row is still keyed (pair,direction,eat_date) but its sent_at is REFRESHED on each
+  //    re-alert (step 5), so the 4h window tracks the latest send and resets independently of the EAT day.
   const eatDate = eatDateStr(cd.cutoffMs);
+  const windowStartIso = iso(cd.cutoffMs - ALERT_RESET_MS);
   const { data: logged, error: logErr } = await sb
-    .from('bos_alert_log').select('pair, direction').eq('eat_date', eatDate);
+    .from('bos_alert_log').select('pair, direction, sent_at').gte('sent_at', windowStartIso);
   if (logErr) throw logErr;
   const seen = new Set((logged || []).map((r) => `${r.pair}:${r.direction}`));
   const fresh = candidates.filter((c) => !seen.has(`${c.pair}:${c.direction}`));
-  if (!fresh.length) return finish({ ok: true, asOfUtc, eatDate, candidates: candidates.length, new: 0, reason: 'all already alerted today' });
+  if (!fresh.length) return finish({ ok: true, asOfUtc, eatDate, candidates: candidates.length, new: 0, reason: 'all alerted within the last 4h' });
 
   // 3) Active recipients (managed on /admin).
   const { data: recRows, error: recErr } = await sb
@@ -108,9 +116,11 @@ async function runBosAlerts(sb, opts = {}) {
       strong: c.strong, weak: c.weak, spread: c.gap,   // `spread` column stores the signed gap-since-setup (pp)
       recipient_count: recipients.length, sent_at: nowIso,
     }));
+    // ignoreDuplicates:false → on a same-day re-alert (>4h later) the existing (pair,direction,eat_date)
+    // row is UPDATED, refreshing sent_at so the rolling 4h window restarts from this send.
     const { error: insErr } = await sb
       .from('bos_alert_log')
-      .upsert(rows, { onConflict: 'pair,direction,eat_date', ignoreDuplicates: true });
+      .upsert(rows, { onConflict: 'pair,direction,eat_date', ignoreDuplicates: false });
     if (insErr) throw insErr;
   }
 
