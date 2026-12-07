@@ -341,21 +341,21 @@ function dailyBosQualifies(r) {
   return !!r && r.dailyBosQualifies === true;
 }
 
-// The alert trigger set: active-setup pairs that have a trend-direction intraday BoS (H4, or H4+H1 — never
-// H1 alone) AND a recent trend-direction DAILY BoS (the compare-list gate) AND whose confirmation speed
-// qualifies — both legs' effective RELATIVE speed ≥ ALERT_MIN_RELATIVE (fast for themselves). The gap no
-// longer gates (it is reported for context, sign and size included). `rows` must be the SPEED-AUGMENTED
-// rows (attachPairSpeed output) so each carries pairSpeedScore / buySpeed / sellSpeed / dailyBos(Qualifies).
-// ONE row per pair; `sources` names the intraday BoS timeframes, `daily` the daily BoS direction, `relative`
-// is the pair score (slower leg), `buyRel`/`sellRel` the per-leg effective relative speeds. Ordered by
-// relative speed desc (fastest-for-themselves first), then gap desc, then pair name (deterministic).
-//   opts.minRelative  override the ≥1.0× gate (default ALERT_MIN_RELATIVE).
-// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, daily, dailyBarsAgo, h1Break, relative, buyRel, sellRel }].
+// The alert trigger set: a pair alerts when it is ON THE 8-INDEX COMPARE LIST (active opposing setup with a
+// recent trend-direction DAILY BoS — the list gate) AND has a trend-direction intraday BoS on the H4 (H4
+// alone, or H4+H1 — never H1 alone). Confirmation SPEED no longer gates — it is reported for context only
+// (the "relative speed" badge); likewise the gap. `rows` must be the SPEED-AUGMENTED rows (attachPairSpeed
+// output) so each carries pairSpeedScore / buySpeed / sellSpeed / dailyBos(Qualifies). ONE row per pair;
+// `sources` names the intraday BoS timeframes, `daily` the daily BoS direction, `relative` the pair speed
+// score (slower leg), `buyRel`/`sellRel` the per-leg speeds. Ordered by relative speed desc (unranked last),
+// then gap desc, then pair name (deterministic).
+//   opts.minRelative  (legacy) if set, re-applies a speed floor; unset = no speed gate.
+// Returns [{ pair, direction, strong, weak, gap, gapDelta, sources, hasBos, daily, dailyBarsAgo, h1Break, weekBreak, relative, buyRel, sellRel }].
 function alertable(rows, opts) {
   opts = opts || {};
-  const minRel = (opts.minRelative != null) ? opts.minRelative : ALERT_MIN_RELATIVE;
+  const minRel = (opts.minRelative != null) ? opts.minRelative : null;   // null = speed does NOT gate
   return (rows || [])
-    .filter((r) => hasBos(r) && dailyBosQualifies(r) && speedQualifies(r, minRel))
+    .filter((r) => hasBos(r) && dailyBosQualifies(r) && (minRel == null || speedQualifies(r, minRel)))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),

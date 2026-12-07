@@ -221,11 +221,12 @@ test('alertable fires on H4 BoS + both legs fast-for-themselves (relative ≥ 1.
   assert.deepStrictEqual(al[0].sources, ['H4']);
 });
 
-test('a BoS pair with a slow leg (< 1.0×) does not alert', () => {
-  // Buy leg fast, sell leg below its own norm → the slower leg caps the pair below the gate.
-  assert.strictEqual(alertable([augRow({ buyRel: 3.0, sellRel: 0.8 })]).length, 0, 'one slow leg blocks the alert');
-  // Both at/above the norm → alerts. Boundary 1.0× is inclusive.
-  assert.strictEqual(alertable([augRow({ buyRel: 1.0, sellRel: 1.0 })]).length, 1, '≥ 1.0× is inclusive');
+test('speed no longer gates the alert — a slow leg still alerts (on list + H4 BoS)', () => {
+  // Speed is context only now: a sub-1.0× (even very slow) leg still alerts, given list + H4 BoS.
+  assert.strictEqual(alertable([augRow({ buyRel: 3.0, sellRel: 0.8 })]).length, 1, 'a slow leg no longer blocks the alert');
+  assert.strictEqual(alertable([augRow({ buyRel: 0.1, sellRel: 0.1 })]).length, 1, 'very slow still alerts');
+  // The legacy minRelative override can still re-apply a speed floor when explicitly passed.
+  assert.strictEqual(alertable([augRow({ buyRel: 3.0, sellRel: 0.8 })], { minRelative: 1.0 }).length, 0, 'explicit minRelative re-gates on speed');
 });
 
 test('a fast pair with no qualifying BoS does not alert', () => {
@@ -237,9 +238,9 @@ test('a fast pair with no qualifying BoS does not alert', () => {
   assert.strictEqual(alertable([augRow({ dir: 'up', bos: { h1: null, h4: 'down' }, buyRel: 2, sellRel: 2 })]).length, 0, 'opposing BoS does not qualify');
 });
 
-test('a pair without a complete speed measurement can never alert (conservative)', () => {
-  // A leg with no relative speed → speedRankable false → excluded even with an H4 BoS.
-  assert.strictEqual(alertable([augRow({ sellRel: null })]).length, 0, 'unrankable leg → no alert');
+test('a pair without a complete speed measurement still alerts (speed is context, not a gate)', () => {
+  // A leg with no relative speed → speedRankable false; previously excluded, now alerts on list + H4 BoS.
+  assert.strictEqual(alertable([augRow({ sellRel: null })]).length, 1, 'unrankable leg still alerts');
 });
 
 test('the daily-BoS gate also applies to the alert', () => {
