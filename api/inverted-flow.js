@@ -468,7 +468,8 @@ async function computeCompareData(sb, q, asOfMs) {
   PAIRS.forEach((p) => { const m = netMovePct(by[p], cutoffMs, SIXH_MS, M15_MS); if (m) move6hByPair[p] = m; });
   // Daily break-of-structure GATE per pair: the most recent BoS within the last 7 EAT WEEKDAY candles
   // (00:00–24:00 EAT; BoS up = a day closed above the previous weekday's high, down = closed below its low).
-  // Built from the pair's own M15 candles (the current EAT day is a forming candle so a break TODAY counts).
+  // Built from the pair's own M15 candles, COMPLETED DAYS ONLY (today's still-forming EAT day is excluded —
+  // a break is counted only once the day has closed, so an intraday spike does not flip the gate).
   // Weekends are excluded. A pair is listed on the 8-Index Compare only if this BoS is in its trend direction
   // (enforced in attachPairSpeed): up for a buy, down for a sell — no daily BoS, no listing.
   const dailyBosByPair = {};

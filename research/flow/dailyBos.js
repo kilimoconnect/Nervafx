@@ -12,10 +12,11 @@
  * ── Daily candle definition ────────────────────────────────────────────────────────────────────────
  * One daily candle per EAT WEEKDAY (00:00 → 24:00 EAT, i.e. UTC+3), aggregated from finer candles (M15):
  * open = first, high = max, low = min, close = the LATEST close of the day. The break is the day's CLOSE vs
- * the previous weekday's high/low. The current EAT day is included as a FORMING daily candle (its close =
- * the latest price so far, flagged forming:true) so a break that has already happened TODAY counts —
- * "recent" — rather than waiting for the daily close. Only finer candles that have CLOSED at/before the
- * cutoff are used (no look-ahead).
+ * the previous weekday's high/low. COMPLETED DAYS ONLY — the current EAT day is still aggregated as a FORMING
+ * daily candle (flagged forming:true) for the live break-today badge, but the daily-BoS GATE excludes it:
+ * a break is counted only once the EAT day has CLOSED, so a transient intraday poke past the prior day's
+ * high/low on a still-open day does not flip the gate (it would reverse later). Only finer candles that have
+ * CLOSED at/before the cutoff are used (no look-ahead).
  *
  * WEEKENDS ARE EXCLUDED — Saturday and Sunday EAT days are dropped. FX closes Fri 22:00 UTC (= Sat 01:00
  * EAT) and reopens Sun 22:00 UTC (= Mon 01:00 EAT), so an EAT "Saturday" is only the thin 1-hour tail of
@@ -26,7 +27,7 @@
  * ── Window & "recent" ──────────────────────────────────────────────────────────────────────────────
  * The last `lookback` WEEKDAY daily candles (default 7) are scanned from newest to oldest; each is tested
  * for a BoS against its own IMMEDIATELY PRECEDING weekday candle, and the FIRST (most recent) BoS found is
- * used. `barsAgo` = 0 means the break is on the latest (forming) day. No BoS → null → not listed.
+ * used. `barsAgo` = 0 means the break is on the latest COMPLETED weekday. No BoS → null → not listed.
  */
 
 const { dayStart, EAT_OFFSET_MS } = require('../comparison/periods');   // EAT-midnight start + UTC+3 offset
@@ -69,20 +70,24 @@ function dailyCandles(candles, cutoffMs, intMs) {
  * if its close is below day (d−1)'s low.
  *   opts.lookback  how many weekday candles to scan (default 7).
  *   opts.intMs     finer-candle interval (default M15 = 900000).
- * Returns { dir:'up'|'down', dayMs, close, prevHigh, prevLow, barsAgo, forming } or null.
+ * COMPLETED DAYS ONLY — today's forming (partial) EAT day is excluded, so a brief intraday poke past the
+ * prior day's high/low on a still-open day does NOT register a break (it would flip a trend on a transient
+ * spike and reverse later). A break on TODAY is recognised only once the EAT day has closed. The separate
+ * `currentDayBreakH1` badge still reports an intraday break-today on an H1 close.
+ * Returns { dir:'up'|'down', dayMs, close, prevHigh, prevLow, barsAgo, forming:false } or null.
  */
 function dailyBos(candles, cutoffMs, opts) {
   const o = opts || {};
   const lookback = o.lookback || 7;
   const intMs = o.intMs || 900000;
-  const days = dailyCandles(candles, cutoffMs, intMs);
+  const days = dailyCandles(candles, cutoffMs, intMs).filter((d) => !d.forming);   // completed days only
   if (days.length < 2) return null;
   const last = days.length - 1;
   const start = Math.max(1, days.length - lookback);    // test days [start .. last], each vs its predecessor
   for (let i = last; i >= start; i--) {
     const cur = days[i], prev = days[i - 1];
-    if (cur.close > prev.high) return { dir: 'up', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
-    if (cur.close < prev.low) return { dir: 'down', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: !!cur.forming };
+    if (cur.close > prev.high) return { dir: 'up', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: false };
+    if (cur.close < prev.low) return { dir: 'down', dayMs: cur.dayMs, close: cur.close, prevHigh: prev.high, prevLow: prev.low, barsAgo: last - i, forming: false };
   }
   return null;
 }
@@ -176,9 +181,10 @@ function currentWeekBreakH4(h4bars, cutoffMs, intMs) {
  * Per-bar daily-BoS DIRECTION aligned to `timelineMs` (ascending). For each timeline instant t it reports
  * the direction ('up'|'down'|null) of the MOST RECENT daily BoS within the last `lookback` EAT weekday
  * candles AS OF t — the same rule as dailyBos(), evaluated at every bar so the participation breadth series
- * can apply the daily-BoS gate historically (not just at "now"). The forming day at t uses its close so far
- * (the latest finer-candle close ≤ t); completed days use their final high/low/close. Weekends excluded.
- * No look-ahead: only finer candles CLOSED (openMs + intMs) at/before each t are used.
+ * can apply the daily-BoS gate historically (not just at "now"). COMPLETED DAYS ONLY — the forming (partial)
+ * day at t is excluded, exactly as dailyBos() now does, so an intraday poke past the prior day's level on a
+ * still-open day does not register a historical break. Completed days use their final high/low/close.
+ * Weekends excluded. No look-ahead: only finer candles CLOSED (openMs + intMs) at/before each t are used.
  *   opts.lookback (default 7), opts.intMs (finer-candle interval, default M15 = 900000).
  * Returns an array the same length as timelineMs, each 'up' | 'down' | null.
  */
@@ -193,16 +199,19 @@ function dailyBosBars(candles, timelineMs, opts) {
   const completed = [];           // finalised weekday daily candles (ascending), { high, low, close }
   let form = null;                // the latest weekday day still accumulating: { dayMs, high, low, close, lastMs }
   let ci = 0;
-  // Virtual day array = completed ++ (form ? [form] : []) — identical to dailyCandles(cs, t, intMs). Return
-  // the direction of the most recent BoS within the last `lookback` days (newest → oldest, first wins).
-  const lastDir = () => {
-    const n = completed.length + (form ? 1 : 0);
+  // COMPLETED DAYS ONLY — ignore the forming day, matching dailyBos(). "Forming" is the day whose dayMs ==
+  // dayStart(t) (the cutoff's own EAT day); `form` is only still-accumulating when its dayMs == curDay, so
+  // once the cutoff moves into a later day (a gap/weekend with no candle yet) `form` is already a completed
+  // day and is included. Return the most recent BoS within the last `lookback` completed days (newest first).
+  const lastDir = (t) => {
+    const curDay = dayStart(t);
+    const days = (form && form.dayMs !== curDay) ? completed.concat(form) : completed;
+    const n = days.length;
     if (n < 2) return null;
-    const at = (i) => (i < completed.length ? completed[i] : form);
     const last = n - 1;
     const start = Math.max(1, n - lookback);
     for (let i = last; i >= start; i--) {
-      const cur = at(i), prev = at(i - 1);
+      const cur = days[i], prev = days[i - 1];
       if (cur.close > prev.high) return 'up';
       if (cur.close < prev.low) return 'down';
     }
@@ -222,7 +231,7 @@ function dailyBosBars(candles, timelineMs, opts) {
         if (c.openMs >= form.lastMs) { form.close = c.close; form.lastMs = c.openMs; }   // latest close wins
       }
     }
-    out[k] = lastDir();
+    out[k] = lastDir(t);
   }
   return out;
 }
