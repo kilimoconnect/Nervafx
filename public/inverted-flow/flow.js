@@ -629,7 +629,7 @@
       +'<th class="num" title="Buy leg: effective RELATIVE confirmation speed = its latest confirmed brick speed ÷ its own median comparable-event speed, slowed as the forming brick ages. Hover a value for the breakdown.">Buy&nbsp;spd</th>'
       +'<th class="num" title="Sell leg: effective relative confirmation speed (as the buy leg).">Sell&nbsp;spd</th>'
       +'<th class="num" title="Pair speed score = the slower supporting leg\'s effective relative speed (min of the two), so one fast currency cannot mask a measurably-slow opposite leg. If one leg\'s brick has not confirmed yet (no speed), the pair is ranked by the leg that has one. The speed pillar of the combined ranking.">Rel&nbsp;spd</th>'
-      +'<th class="num" title="Net price move of the PAIR over the last 6 hours, from its own real candles (close vs close 6h earlier), signed by actual quote direction (▲ rose / ▼ fell). Tinted green when the move agrees with the setup, red when against. A favourable move lifts the ranking; a move against it gives no lift. Context + a ranking input.">6h&nbsp;move</th>'
+      +'<th class="num" title="Rank score = structure × smoothness × movement × leg-direction over the last 12h of M15 — the value the list is sorted by. Structure = ½ range-position (closing at the trend extreme) + ½ trend fit (R²); smoothness = |net| ÷ total path; movement = favourable net % move; leg-direction = both/one/neither currency trending the right way. Hover a value for the breakdown.">Rank&nbsp;score</th>'
       +'<th class="num" title="Signed gap since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)] log basis points. Baseline-invariant. Context only.">Gap&nbsp;(log&nbsp;bps)</th>'
       +'<th class="num" title="Change in the gap over the trailing hour — improving (▲) or deteriorating (▼), log bps. For a setup younger than 1h the window is clamped to the setup start, so the per-row label shows the true span.">Δ&nbsp;since&nbsp;setup</th>'
       +'<th style="width:16%" title="Rank score (bar) = structure × smoothness × movement × leg-direction over the last 12h of M15. Structure = ½ range-position (closing at the trend extreme) + ½ trend fit (R² of a one-way move); smoothness = |net| ÷ total path (1 = clean run); movement = favourable net % move; leg-direction = both/one/neither currency trending the right way (direction only, not size). Structure &amp; smoothness lead; a flat leg dampens but does not dominate.">&nbsp;</th></tr></thead>';
@@ -665,21 +665,19 @@
       var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
       var sVal=r.pairSpeedScore;
       var score=(sVal!=null)?('<td class="num spd '+relCls(sVal)+'" style="font-weight:800" title="Slower-leg effective relative speed (min of the two); if one leg\'s brick has not confirmed yet, this is the measured leg alone.">'+fmtRel(sVal)+'</td>'):'<td class="num spd na" title="neither leg has a complete speed measurement yet">—</td>';
-      var mv=r.move6hPct;
-      var moveCell;
-      if(mv==null){ moveCell='<td class="num" style="opacity:.5" title="not enough recent candles for a 6h move">—</td>'; }
-      else{ var mup=mv>0, aligned=(r.leanUp?mv>0:mv<0), mcol=aligned?'var(--up)':(mv===0?'inherit':'var(--dn)'), marr=mup?'▲ ':(mv<0?'▼ ':'~ ');
-        var mtip='Pair net price move over the last 6h (real candles), by actual direction — '+(aligned?'WITH':'AGAINST')+' the '+(r.leanUp?'LONG':'SHORT')+' setup. Favourable movement lifts the ranking.';
-        moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       var fp=r.flowParts, barTip;
       if(fp){ barTip='12h score '+(r.flowScore||0).toExponential(2)+' = structure '+Math.round(fp.structure*100)+'% (range '+Math.round(fp.rangePos*100)+'% · fit '+Math.round(fp.trendFit*100)+'%) × smooth '+Math.round(fp.smooth*100)+'% × move '+fp.movement.toFixed(2)+'% × legs '+(fp.legDir===1?'both':(fp.legDir===0.5?'one':'none')); }
       else { barTip='no 12h M15 score (too little recent data)'; }
+      // Rank-score column (replaces the old 6h-move column): the composite value the list is sorted by.
+      var fs=r.flowScore;
+      var fsStr=(fs==null)?'—':(fs===0?'0':Number(fs).toPrecision(2));
+      var rankCell='<td class="num" style="font-weight:800" title="'+esc(barTip)+'">'+fsStr+'</td>';
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
-        +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+moveCell
+        +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+rankCell
         +'<td class="num" style="color:'+gcol+';font-weight:700">'+gstr+'</td>'
         +'<td class="num mom '+momCls+'" title="'+esc(momTip)+'">'+momStr+'</td>'
         +'<td title="'+esc(barTip)+'"><span class="bar" style="width:'+barv+'%;background:var(--accent)"></span></td></tr>';
