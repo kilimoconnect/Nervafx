@@ -371,11 +371,19 @@ function alertable(rows, opts) {
       // ⭐ Aligned: both currencies agree in direction AND evolution sign (buy up & pp>0, sell down & pp<0).
       aligned: r.aligned === true,
       buyPp: (r.buyPp != null ? r.buyPp : null), sellPp: (r.sellPp != null ? r.sellPp : null),
+      // Composite 12h M15 rank score (movement × buyer/seller × structure × smooth) — the SAME order the
+      // 8-Index Compare table uses. Drives the email row order too.
+      flowScore: (r.flowScore != null ? r.flowScore : 0),
+      flowParts: r.flowParts || null,
       relative: r.pairSpeedScore,
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
     }))
-    .sort((a, b) => (b.relative - a.relative) || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
+    // Order by the composite 12h M15 score (desc), then favourable movement, gap, pair — the same order as
+    // the 8-Index Compare table so the email mirrors the list.
+    .sort((a, b) => (b.flowScore - a.flowScore)
+      || ((b.flowParts ? b.flowParts.movement : 0) - (a.flowParts ? a.flowParts.movement : 0))
+      || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
 }
 
 module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, dailyBosQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };

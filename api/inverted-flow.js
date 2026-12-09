@@ -35,6 +35,7 @@ const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observ
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
+const { flowRankScore } = require('../research/flow/flowRank');
 const { dailyBos, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
@@ -505,6 +506,23 @@ async function computeCompareData(sb, q, asOfMs) {
     r.sellPp = (s.pp != null && isFinite(s.pp)) ? s.pp : null;    // sell (red) currency evolution pp
     r.aligned = legAligned(r.strong, 'up') && legAligned(r.weak, 'down');
   });
+  // RANKING — composite 12h M15 score (movement × buyer/seller × structure × smooth), the SAME order used
+  // for both the 8-Index Compare table and the email alert. Everything else (gates, columns, badges, star)
+  // is unchanged — only the sort key and the strength bar follow this score now. Computed from the pair's
+  // own M15 candles and the two currencies' M15 index series; attached to the shared row objects so the
+  // email path (alertable) sees r.flowScore too.
+  const FLOW_WIN_MS = 12 * H1_MS;
+  ((pairSpeed && pairSpeed.rows) || []).forEach((r) => {
+    const fr = flowRankScore(by[r.pair], series[r.strong], series[r.weak], r.leanUp, cutoffMs, FLOW_WIN_MS, M15_MS);
+    r.flowScore = fr ? fr.score : 0;
+    r.flowParts = fr || null;
+  });
+  // Re-sort the ranked and unranked groups by the composite score (desc), then favourable movement, gap, pair.
+  const byFlow = (a, b) => (b.flowScore - a.flowScore)
+    || ((b.flowParts ? b.flowParts.movement : 0) - (a.flowParts ? a.flowParts.movement : 0))
+    || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
+  if (pairSpeed && pairSpeed.rankedRel) pairSpeed.rankedRel.sort(byFlow);
+  if (pairSpeed && pairSpeed.unranked) pairSpeed.unranked.sort(byFlow);
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 
