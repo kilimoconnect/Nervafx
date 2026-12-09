@@ -608,7 +608,7 @@
 
     var wrap=document.createElement('div');wrap.className='pairrank';
     // header: title + H1-BoS filter (ordered by the 12h movement/buyer-seller/structure/smoothness score)
-    var h='<h3>Pairs ranked by 12h movement · buyer &amp; seller · structure · smoothness'
+    var h='<h3>Pairs ranked by 12h structure · smoothness · movement · leg direction'
       +'<label class="flt" title="Show only setups with an H4 (or H4+H1) break of structure in the lean direction"><input type="checkbox" id="bosOnlyChk"'+(bosOnly?' checked':'')+'> H4 BoS only</label>'
       +'</h3>';
     // notes
@@ -632,7 +632,7 @@
       +'<th class="num" title="Net price move of the PAIR over the last 6 hours, from its own real candles (close vs close 6h earlier), signed by actual quote direction (▲ rose / ▼ fell). Tinted green when the move agrees with the setup, red when against. A favourable move lifts the ranking; a move against it gives no lift. Context + a ranking input.">6h&nbsp;move</th>'
       +'<th class="num" title="Signed gap since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)] log basis points. Baseline-invariant. Context only.">Gap&nbsp;(log&nbsp;bps)</th>'
       +'<th class="num" title="Change in the gap over the trailing hour — improving (▲) or deteriorating (▼), log bps. For a setup younger than 1h the window is clamped to the setup start, so the per-row label shows the true span.">Δ&nbsp;since&nbsp;setup</th>'
-      +'<th style="width:16%" title="Rank score (bar) = movement × buyer&amp;seller × structure × smoothness over the last 12h of M15. Movement = favourable net % move; buyer&amp;seller = the weaker leg\'s favourable index move; structure = share of M15 steps in the trend direction; smoothness = |net| ÷ total path (1 = clean run). A product, so a pair ranks high only when all four are strong.">&nbsp;</th></tr></thead>';
+      +'<th style="width:16%" title="Rank score (bar) = structure × smoothness × movement × leg-direction over the last 12h of M15. Structure = ½ range-position (closing at the trend extreme) + ½ trend fit (R² of a one-way move); smoothness = |net| ÷ total path (1 = clean run); movement = favourable net % move; leg-direction = both/one/neither currency trending the right way (direction only, not size). Structure &amp; smoothness lead; a flat leg dampens but does not dominate.">&nbsp;</th></tr></thead>';
     h+='<table class="ptbl">'+cols+'<tbody>';
     var rowHtml=function(r,i){
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
@@ -673,7 +673,7 @@
         moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       var fp=r.flowParts, barTip;
-      if(fp){ barTip='12h score '+(r.flowScore||0).toExponential(2)+' = move '+fp.movement.toFixed(2)+'% × buyer/seller '+fp.buyerSeller.toFixed(2)+'pp × structure '+Math.round(fp.structure*100)+'% × smooth '+Math.round(fp.smooth*100)+'%'; }
+      if(fp){ barTip='12h score '+(r.flowScore||0).toExponential(2)+' = structure '+Math.round(fp.structure*100)+'% (range '+Math.round(fp.rangePos*100)+'% · fit '+Math.round(fp.trendFit*100)+'%) × smooth '+Math.round(fp.smooth*100)+'% × move '+fp.movement.toFixed(2)+'% × legs '+(fp.legDir===1?'both':(fp.legDir===0.5?'one':'none')); }
       else { barTip='no 12h M15 score (too little recent data)'; }
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'

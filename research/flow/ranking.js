@@ -379,10 +379,11 @@ function alertable(rows, opts) {
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
     }))
-    // Order by the composite 12h M15 score (desc), then favourable movement, gap, pair — the same order as
+    // Order by the composite 12h M15 score (desc), then structure, movement, gap, pair — the same order as
     // the 8-Index Compare table so the email mirrors the list.
     .sort((a, b) => (b.flowScore - a.flowScore)
-      || ((b.flowParts ? b.flowParts.movement : 0) - (a.flowParts ? a.flowParts.movement : 0))
+      || (((b.flowParts && b.flowParts.structure) || 0) - ((a.flowParts && a.flowParts.structure) || 0))
+      || (((b.flowParts && b.flowParts.movement) || 0) - ((a.flowParts && a.flowParts.movement) || 0))
       || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
 }
 

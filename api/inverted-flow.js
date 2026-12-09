@@ -517,9 +517,11 @@ async function computeCompareData(sb, q, asOfMs) {
     r.flowScore = fr ? fr.score : 0;
     r.flowParts = fr || null;
   });
-  // Re-sort the ranked and unranked groups by the composite score (desc), then favourable movement, gap, pair.
+  // Re-sort the ranked and unranked groups by the composite score (desc), then structure, movement, gap, pair.
+  const fpart = (r, k) => (r && r.flowParts && r.flowParts[k] != null ? r.flowParts[k] : 0);
   const byFlow = (a, b) => (b.flowScore - a.flowScore)
-    || ((b.flowParts ? b.flowParts.movement : 0) - (a.flowParts ? a.flowParts.movement : 0))
+    || (fpart(b, 'structure') - fpart(a, 'structure'))
+    || (fpart(b, 'movement') - fpart(a, 'movement'))
     || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
   if (pairSpeed && pairSpeed.rankedRel) pairSpeed.rankedRel.sort(byFlow);
   if (pairSpeed && pairSpeed.unranked) pairSpeed.unranked.sort(byFlow);
