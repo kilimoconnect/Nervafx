@@ -628,7 +628,7 @@
       +'<th title="Sell currency — its index Renko brick is red (down)">Sell&nbsp;▼</th>'
       +'<th class="num" title="Buy leg: effective RELATIVE confirmation speed = its latest confirmed brick speed ÷ its own median comparable-event speed, slowed as the forming brick ages. Hover a value for the breakdown.">Buy&nbsp;spd</th>'
       +'<th class="num" title="Sell leg: effective relative confirmation speed (as the buy leg).">Sell&nbsp;spd</th>'
-      +'<th class="num" title="Pair speed score = min(buy, sell) effective relative speed — the slower supporting leg, so one fast currency cannot mask a stalled opposite leg. The speed pillar of the combined ranking.">Rel&nbsp;spd</th>'
+      +'<th class="num" title="Pair speed score = the slower supporting leg\'s effective relative speed (min of the two), so one fast currency cannot mask a measurably-slow opposite leg. If one leg\'s brick has not confirmed yet (no speed), the pair is ranked by the leg that has one. The speed pillar of the combined ranking.">Rel&nbsp;spd</th>'
       +'<th class="num" title="Net price move of the PAIR over the last 6 hours, from its own real candles (close vs close 6h earlier), signed by actual quote direction (▲ rose / ▼ fell). Tinted green when the move agrees with the setup, red when against. A favourable move lifts the ranking; a move against it gives no lift. Context + a ranking input.">6h&nbsp;move</th>'
       +'<th class="num" title="Signed gap since the setup began: 10000·[ln(bought now / bought at setup start) − ln(sold now / sold at setup start)] log basis points. Baseline-invariant. Context only.">Gap&nbsp;(log&nbsp;bps)</th>'
       +'<th class="num" title="Change in the gap over the trailing hour — improving (▲) or deteriorating (▼), log bps. For a setup younger than 1h the window is clamped to the setup start, so the per-row label shows the true span.">Δ&nbsp;since&nbsp;setup</th>'
@@ -660,7 +660,7 @@
       var bage=(r.buySpeed&&r.buySpeed.ageMs!=null)?('<span class="age">'+durStr(r.buySpeed.ageMs)+'</span>'):'';
       var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
       var sVal=r.pairSpeedScore;
-      var score=(sVal!=null)?('<td class="num spd '+relCls(sVal)+'" style="font-weight:800" title="min(buy, sell) effective relative speed = the slower leg (the speed pillar).">'+fmtRel(sVal)+'</td>'):'<td class="num spd na" title="one leg has no complete speed measurement">—</td>';
+      var score=(sVal!=null)?('<td class="num spd '+relCls(sVal)+'" style="font-weight:800" title="Slower-leg effective relative speed (min of the two); if one leg\'s brick has not confirmed yet, this is the measured leg alone.">'+fmtRel(sVal)+'</td>'):'<td class="num spd na" title="neither leg has a complete speed measurement yet">—</td>';
       var mv=r.move6hPct;
       var moveCell;
       if(mv==null){ moveCell='<td class="num" style="opacity:.5" title="not enough recent candles for a 6h move">—</td>'; }

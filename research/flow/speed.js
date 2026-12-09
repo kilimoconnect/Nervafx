@@ -201,16 +201,20 @@ function speedView(s) {
 }
 
 /**
- * Pair speed score = the SLOWER of the two supporting legs' effective RELATIVE speed, so one very fast
- * currency cannot mask a stalled opposite leg. "Relative" = each leg's latest confirmed brick speed ÷
- * that currency's own median comparable-event speed (effective, i.e. stall-adjusted): which pair's legs
- * are moving unusually fast for themselves. Null unless BOTH legs are rankable and have the field.
+ * Pair speed score = the SLOWER of the supporting legs that HAVE a measurable effective RELATIVE speed, so
+ * one very fast currency cannot mask a measurably-slow opposite leg. "Relative" = each leg's latest confirmed
+ * brick speed ÷ that currency's own median comparable-event speed (effective, i.e. stall-adjusted): which
+ * pair's legs are moving unusually fast for themselves.
+ *   both legs measurable → min (the slower leg, unchanged)
+ *   one leg measurable   → that leg's speed (the other leg's brick has not confirmed yet, so it has no speed
+ *                          to compare — the pair is ranked by the leg that does, rather than being dropped)
+ *   neither measurable   → null (still unrankable)
  */
 function pairScore(buyRec, sellRec, field) {
-  if (!buyRec || !sellRec || !buyRec.rankable || !sellRec.rankable) return null;
-  const a = buyRec[field], b = sellRec[field];
-  if (a == null || b == null || !isFinite(a) || !isFinite(b)) return null;
-  return Math.min(a, b);
+  const vals = [buyRec, sellRec]
+    .filter((rec) => rec && rec.rankable && rec[field] != null && isFinite(rec[field]))
+    .map((rec) => rec[field]);
+  return vals.length ? Math.min(...vals) : null;
 }
 function pairSpeedScore(buyRec, sellRec) { return pairScore(buyRec, sellRec, 'effectiveRelative'); }
 
@@ -235,8 +239,10 @@ const MOVE_BOOST_CAP_PCT = 2.0;
  * fast-but-stuck one. Movement AGAINST the setup gives no lift (never below the speed-only score).
  *
  * Returns { rows, rankedRel, unranked }:
- *   rankedRel — ranked group: combinedScore ↓ → pairSpeedScore ↓ → meanEffectiveRelative ↓ → gap ↓ → pair.
- *   unranked  — a leg without a complete/valid speed; gap ↓ → pair (so the group is still sensible).
+ *   rankedRel — ranked group (AT LEAST one leg has a measurable speed): combinedScore ↓ → pairSpeedScore ↓
+ *               → meanEffectiveRelative ↓ → gap ↓ → pair. A pair with one not-yet-confirmed leg is ranked
+ *               by its measured leg (see pairScore), so a fresh setup is no longer demoted below slow pairs.
+ *   unranked  — NEITHER leg has a measurable speed; gap ↓ → pair (so the group is still sensible).
  */
 function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair) {
   speedByCcy = speedByCcy || {};
@@ -248,8 +254,12 @@ function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakBy
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
-    const speedRankable = relScore != null;
-    const meanRel = speedRankable ? (buyRec.effectiveRelative + sellRec.effectiveRelative) / 2 : null;
+    const speedRankable = relScore != null;   // rankable when AT LEAST one leg has a measurable speed
+    // Mean over the legs that have a measurable speed (one leg → that leg's value); a tiebreaker only.
+    const relLegs = [buyRec, sellRec]
+      .filter((rec) => rec && rec.rankable && rec.effectiveRelative != null && isFinite(rec.effectiveRelative))
+      .map((rec) => rec.effectiveRelative);
+    const meanRel = relLegs.length ? relLegs.reduce((s, x) => s + x, 0) / relLegs.length : null;
     const mv = moveByPair[r.pair] || null;
     const movePct = (mv && isFinite(mv.pct)) ? mv.pct : null;                       // signed, quote direction
     const moveAlignedPct = (movePct == null) ? null : (r.leanUp ? movePct : -movePct); // + = with the setup

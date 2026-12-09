@@ -157,13 +157,29 @@ test('pair speed score = the slower of the two legs; a stalled leg caps a fast p
   assert.ok(Math.abs(aug[0].pairSpeedScore - sellS.effectiveRelative) < 1e-12);
 });
 
-test('a pair with one unavailable leg goes to the unranked group', () => {
+test('a pair with ONE unmeasurable leg is ranked by its measured leg (not demoted to unranked)', () => {
   const buy = upStream([10, 10, 10, 10, 10, 1]);
   const buyS = currencySpeed(buy, { step: S, cutoffMs: buy.lastMs, minPrior: 5 });
   const thin = upStream([10, 1]);                           // too little history → not rankable
   const thinS = currencySpeed(thin, { step: S, cutoffMs: thin.lastMs, minPrior: 5 });
+  assert.ok(buyS.rankable && !thinS.rankable, 'buy is measurable, the thin leg is not');
   const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 10, bos: null }];
-  const { rankedRel, unranked } = attachPairSpeed(rows, { EUR: buyS, USD: thinS });
+  const { rankedRel, unranked, rows: aug } = attachPairSpeed(rows, { EUR: buyS, USD: thinS });
+  // One leg has a speed → the pair is now RANKED by that leg, rather than dropped into the unranked group.
+  assert.strictEqual(rankedRel.length, 1, 'ranked by the one measurable leg');
+  assert.strictEqual(unranked.length, 0);
+  assert.strictEqual(aug[0].speedRankable, true);
+  assert.ok(Math.abs(aug[0].pairSpeedScore - buyS.effectiveRelative) < 1e-12, 'score = the measured (buy) leg');
+});
+
+test('a pair with NEITHER leg measurable stays in the unranked group', () => {
+  const thinA = upStream([10, 1]);                          // too little history → not rankable
+  const thinAS = currencySpeed(thinA, { step: S, cutoffMs: thinA.lastMs, minPrior: 5 });
+  const thinB = upStream([10, 1]);
+  const thinBS = currencySpeed(thinB, { step: S, cutoffMs: thinB.lastMs, minPrior: 5 });
+  assert.ok(!thinAS.rankable && !thinBS.rankable, 'neither leg is measurable');
+  const rows = [{ pair: 'EUR_USD', strong: 'EUR', weak: 'USD', leanUp: true, dir: 'up', gap: 10, bos: null }];
+  const { rankedRel, unranked } = attachPairSpeed(rows, { EUR: thinAS, USD: thinBS });
   assert.strictEqual(rankedRel.length, 0);
   assert.strictEqual(unranked.length, 1);
   assert.strictEqual(unranked[0].speedRankable, false);
