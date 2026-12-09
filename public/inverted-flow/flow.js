@@ -657,6 +657,10 @@
       var momTip=(d2==null)?'no momentum yet':('gap change over the last '+winS+(young?' (setup is only '+winS+' old — window clamped to its start)':''));
       var ls=r.leanUp?'LONG':'SHORT';
       var lsTag=' <span class="lstag '+(r.leanUp?'up':'dn')+'" title="'+(r.leanUp?'Buy the base (green), sell the quote (red)':'Sell the base (red), buy the quote (green)')+'">'+ls+'</span>';
+      // ⭐ ALIGNED: both currencies agree in direction AND evolution sign — buy (green) up with a POSITIVE pp,
+      // sell (red) down with a NEGATIVE pp. (A currency can trend up yet sit below baseline, pp<0 — not aligned.)
+      var ppStr=function(v){return v==null?'?':(v>=0?'+':'')+v.toFixed(3)+'pp';};
+      var starTag=r.aligned?('<span class="algn" title="Aligned — both legs agree in direction and evolution: '+r.strong+' up ('+ppStr(r.buyPp)+') and '+r.weak+' down ('+ppStr(r.sellPp)+').">⭐</span> '):'';
       var bage=(r.buySpeed&&r.buySpeed.ageMs!=null)?('<span class="age">'+durStr(r.buySpeed.ageMs)+'</span>'):'';
       var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
       var sVal=r.pairSpeedScore;
@@ -669,7 +673,7 @@
         moveCell='<td class="num" style="color:'+mcol+';font-weight:700" title="'+esc(mtip)+'">'+marr+Math.abs(mv).toFixed(2)+'%</td>'; }
       var barv=Math.max(4,Math.round(scoreOf(r)/maxBar*100));
       return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'
+        +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
         +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+moveCell

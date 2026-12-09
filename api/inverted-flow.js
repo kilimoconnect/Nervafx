@@ -486,6 +486,25 @@ async function computeCompareData(sb, q, asOfMs) {
   // leg's effective relative speed, the pair speed score (the slower leg), the 6h move, and the combined
   // ranking score; keep only pairs with a recent daily BoS in the trend direction; split ranked/unranked.
   const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair);
+  // ALIGNED flag (⭐): a pair whose BOTH currencies agree in direction AND in evolution sign — the buy
+  // (green) currency is up WITH a positive pp, and the sell (red) currency is down WITH a negative pp.
+  // Direction alone is the listing condition; alignment adds the pp-sign agreement (a currency can be
+  // trending up yet still below its baseline, pp<0 — that is NOT aligned, e.g. NZD up but −1.828pp).
+  // Read from the SAME per-currency cards the user sees (panels: finalDir + lastPp). Mutates the shared
+  // row objects, so rankedRel/unranked and the alert path (alertable) all see r.aligned.
+  const byCcyCard = {};
+  (panels || []).forEach((p) => { byCcyCard[p.currency] = { dir: p.finalDir, pp: p.lastPp }; });
+  const legAligned = (ccy, want) => {
+    const x = byCcyCard[ccy];
+    if (!x || x.pp == null || !isFinite(x.pp)) return false;
+    return x.dir === want && (want === 'up' ? x.pp > 0 : x.pp < 0);
+  };
+  ((pairSpeed && pairSpeed.rows) || []).forEach((r) => {
+    const b = byCcyCard[r.strong] || {}, s = byCcyCard[r.weak] || {};
+    r.buyPp = (b.pp != null && isFinite(b.pp)) ? b.pp : null;     // buy (green) currency evolution pp
+    r.sellPp = (s.pp != null && isFinite(s.pp)) ? s.pp : null;    // sell (red) currency evolution pp
+    r.aligned = legAligned(r.strong, 'up') && legAligned(r.weak, 'down');
+  });
   return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 

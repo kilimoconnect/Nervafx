@@ -368,6 +368,9 @@ function alertable(rows, opts) {
       // Badge only (no gate): has THIS EAT week broken the PREVIOUS week's high/low on an H4 close?
       // { up, down } (or null). Rendered in the email as an "H4 > PWH" / "H4 < PWL" pill.
       weekBreak: r.weekBreak || null,
+      // ⭐ Aligned: both currencies agree in direction AND evolution sign (buy up & pp>0, sell down & pp<0).
+      aligned: r.aligned === true,
+      buyPp: (r.buyPp != null ? r.buyPp : null), sellPp: (r.sellPp != null ? r.sellPp : null),
       relative: r.pairSpeedScore,
       buyRel: (r.buySpeed && r.buySpeed.effectiveRelative != null) ? r.buySpeed.effectiveRelative : null,
       sellRel: (r.sellSpeed && r.sellSpeed.effectiveRelative != null) ? r.sellSpeed.effectiveRelative : null,
