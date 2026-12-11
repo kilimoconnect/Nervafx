@@ -36,6 +36,7 @@ const { coverageForCandles, coverageForIndex } = require('../research/flow/cover
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
 const { flowRankScore } = require('../research/flow/flowRank');
+const { directionShift } = require('../research/flow/directionShift');
 const { dailyBos, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
@@ -525,7 +526,17 @@ async function computeCompareData(sb, q, asOfMs) {
     || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
   if (pairSpeed && pairSpeed.rankedRel) pairSpeed.rankedRel.sort(byFlow);
   if (pairSpeed && pairSpeed.unranked) pairSpeed.unranked.sort(byFlow);
-  return { available: true, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
+  // DIRECTION-SHIFT read (standalone, independent of the pair gates/ranking): for each currency, do its last
+  // three CONFIRMED Renko bricks show a turn — down,up,up (shift up) or up,down,down (shift down)? Built from
+  // the same per-currency index bricks the cards draw. Shift-up currencies first, then shift-down, by |pp|.
+  const directionShifts = [];
+  (panels || []).forEach((p) => {
+    if (!p || !p.available || !p.flow || !p.flow.blocks) return;
+    const sh = directionShift(p.flow.blocks);
+    if (sh) directionShifts.push({ currency: p.currency, dir: sh.dir, lastPp: p.lastPp, step: p.step, lastConfirmMs: p.lastConfirmMs || null });
+  });
+  directionShifts.sort((a, b) => (a.dir === b.dir ? (Math.abs(b.lastPp || 0) - Math.abs(a.lastPp || 0)) : (a.dir === 'up' ? -1 : 1)));
+  return { available: true, directionShifts, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -628,7 +639,7 @@ module.exports = async function handler(req, res) {
         asOfUtc: iso(cd.cutoffMs), baselineMs: cd.baselineMs, baselineUtc: iso(cd.baselineMs), sinceMs: cd.sinceMs, sinceUtc: iso(cd.sinceMs), daily: cd.daily,
         meta: { kind: 'index', steps: cd.steps, stepMode: cd.stepOverride != null ? 'override' : 'dynamic', step: (cd.steps && cd.steps.USD) || null, calibration: cd.calibration, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
-        pairSpeed: cd.pairSpeed, speedParams: cd.speedParams,
+        pairSpeed: cd.pairSpeed, speedParams: cd.speedParams, directionShifts: cd.directionShifts,
         disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Each currency\'s brick step is calibrated daily from its own trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp), so a volatile currency no longer flips bricks more often than a calm one. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
       });
     }

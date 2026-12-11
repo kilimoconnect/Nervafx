@@ -113,6 +113,16 @@
   .ptbl td.noalign{text-align:center;color:var(--text-muted);font-style:italic;padding:14px 8px;cursor:default}
   .pairrank .sub{font-size:11.5px;color:var(--text-muted);margin:-4px 0 8px}
   .pairrank .sub .hid{color:var(--yellow);font-weight:700}
+  /* Currency Direction-Shift panel (top of the compare page) */
+  .shiftpanel{margin-top:4px}
+  .shiftchips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 6px}
+  .shiftchip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--bg-card)}
+  .shiftchip b{font-weight:800}
+  .shiftchip .mut{font-weight:600;color:var(--text-muted)}
+  .shiftchip .age{font-size:10.5px;color:var(--text-muted);font-weight:600}
+  .shiftchip.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 45%,var(--border))}
+  .shiftchip.dn{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 45%,var(--border))}
+  .shiftpanel .flowcap{margin-top:2px}
   .ptbl{width:100%;border-collapse:collapse;font-size:12px}
   .ptbl th,.ptbl td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
   .ptbl th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);font-weight:700}

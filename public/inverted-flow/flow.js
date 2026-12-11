@@ -417,6 +417,8 @@
       grid.appendChild(card);
     });
     host.innerHTML='';
+    // 0) NEW: currency direction-shift read — at the very top, independent of the pair table/gates.
+    var sp=buildShiftPanel(d); if(sp) host.appendChild(sp);
     // 1) pairs ranked by colour + relative speed + 6h movement — on top
     var pr=buildPairStrength(d); if(pr) host.appendChild(pr);
     // 2) currency strength section (title + meta + coverage) — below the table
@@ -578,6 +580,36 @@
       +'<span class="sstat"><i>conf</i>'+fmtRel(conf)+'</span>'
       +'<span class="sstat"><i>eff</i><b class="'+relCls(eff)+'">'+fmtRel(eff)+'</b></span>'
       +'<span class="sstat"><i>since</i>'+durStr(sv.ageMs)+'</span>'+warn+'</div></div>';
+  }
+
+  // NEW — Currency Direction-Shift panel (top of the compare page). Lists currencies whose last three
+  // confirmed Renko bricks show a TURN: down,up,up = a fresh shift UP (two greens after a red); up,down,down
+  // = a fresh shift DOWN (two reds after a green). Standalone read of each index's brick colour sequence —
+  // it does not depend on the pair table, the daily/H4 BoS gates, speed, or the ranking. d.directionShifts
+  // is [{ currency, dir, lastPp, step, lastConfirmMs }], already ordered (shift-up first, then shift-down).
+  function buildShiftPanel(d){
+    var shifts=(d&&d.directionShifts)||[];
+    var wrap=document.createElement('div'); wrap.className='pairrank shiftpanel';
+    var h='<h3>Currency Direction Shift '
+      +'<span class="mut" style="font-weight:400">last 3 Renko bricks turned — ▲ two greens after a red · ▼ two reds after a green</span></h3>';
+    if(!shifts.length){
+      h+='<div class="sub">No currency has a fresh direction shift right now.</div>';
+      wrap.innerHTML=h; return wrap;
+    }
+    var chips='<div class="shiftchips">';
+    shifts.forEach(function(s){
+      var up=s.dir==='up';
+      var pp=(s.lastPp==null)?'':(' <span class="mut">'+(s.lastPp>=0?'+':'')+Number(s.lastPp).toFixed(3)+'pp</span>');
+      var age=(s.lastConfirmMs&&d.asOfUtc)?(' <span class="age">'+durStr(Date.parse(d.asOfUtc)-s.lastConfirmMs)+'</span>'):'';
+      chips+='<span class="shiftchip '+(up?'up':'dn')+'" title="'+s.currency+' — last three confirmed Renko bricks '+(up?'down → up → up (shift UP)':'up → down → down (shift DOWN)')+'. Standalone brick read; not a pair/BoS signal.">'
+        +'<b>'+s.currency+'</b> '+(up?'▲ shift up':'▼ shift down')+pp+age+'</span>';
+    });
+    chips+='</div>';
+    h+=chips+'<div class="flowcap">A shift = the newest two confirmed bricks have flipped against the brick before them (a reversal that a follow-through brick has held). Currency indices only · same bricks as the cards below · research only, not a trade signal.</div>';
+    wrap.innerHTML=h;
+    // click a chip → open that currency's single index chart
+    wrap.querySelectorAll('.shiftchip').forEach(function(ch){ ch.style.cursor='pointer'; ch.addEventListener('click',function(){ var c=ch.querySelector('b').textContent; S.view='single'; S.kind='index'; S.instrument='IDX:'+c; nav({view:null,instrument:'IDX:'+c}); }); });
+    return wrap;
   }
 
   // Render the opposing-currency pair ranking — ordered by RELATIVE confirmation speed (the single

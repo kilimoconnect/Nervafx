@@ -1544,11 +1544,53 @@ function bosAlertEmail(data) {
   };
 }
 
+// ── Inverted Flow: Currency DIRECTION-SHIFT alert (separate from the BoS alert) ──────────────
+// data = { asOfUtc, shifts: [{ currency, dir:'up'|'down', lastPp, lastConfirmMs }] }
+// A shift = a currency whose last three CONFIRMED index Renko bricks turned: down,up,up (shift up,
+// two greens after a red) or up,down,down (shift down, two reds after a green). Standalone brick read —
+// independent of the pair setup, the daily/H4 BoS gates, speed and the ranking. No orders.
+function directionShiftEmail(data) {
+  const shifts = (data && data.shifts) || [];
+  const rows = shifts.map((s) => {
+    const up = s.dir === 'up';
+    const color = up ? '#22c55e' : '#ef4444';
+    const bg = up ? 'rgba(34,197,94,0.10)' : 'rgba(239,68,68,0.10)';
+    const arrow = up ? '▲' : '▼';
+    const seq = up ? 'down → up → up' : 'up → down → down';
+    const pp = (s.lastPp != null && isFinite(s.lastPp)) ? `${s.lastPp >= 0 ? '+' : ''}${Number(s.lastPp).toFixed(3)}pp` : '';
+    return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
+      <span style="color:${color};font-weight:800;font-size:15px">${arrow} ${s.currency}</span>
+      <span style="color:${color};font-weight:700;font-size:12px;margin-left:8px">shift ${up ? 'up' : 'down'}</span>
+      <span style="color:#94a3b8;font-size:12px;margin-left:10px">last 3 bricks: ${seq}</span>
+      ${pp ? `<span style="color:#64748b;font-size:11px;margin-left:10px">· ${pp}</span>` : ''}
+    </div>`;
+  }).join('');
+
+  const n = shifts.length;
+  const label = shifts.map((s) => `${s.currency} ${s.dir === 'up' ? '▲' : '▼'}`);
+  const subjList = label.slice(0, 4).join(', ') + (n > 4 ? ` +${n - 4}` : '');
+  const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
+  const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
+  const subject = `${n} Inverted Flow direction shift${n > 1 ? 's' : ''} — ${subjList} · ${_eatHm} EAT`;
+
+  return {
+    subject,
+    html: baseLayout(`
+      <h2>Inverted Flow — currency direction shift</h2>
+      <p class="sub">${_fmtEat(data.asOfUtc)} · last 3 Renko bricks turned · currency indices only</p>
+      ${rows}
+      <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
+      <p class="sm" style="text-align:center">A currency is flagged when its last THREE confirmed index Renko bricks have TURNED: down → up → up (a shift up — the newest two bricks are green after a red) or up → down → down (a shift down — the newest two are red after a green). The two same-colour bricks after the opposite one are a confirmed Renko reversal that a follow-through brick has already held, so it marks a direction change that has carried, not a one-brick wobble. This is a STANDALONE read of each zero-sum 1/8 currency index's Renko colour sequence (M15 basket snapshots, per-currency volatility-scaled step) — it is independent of the opposing-pair setups, the daily/H4 break-of-structure gates, confirmation speed and the ranking, and it does not change any of them. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+    `),
+  };
+}
+
 module.exports = {
   sendEmail,
   sendBulk,
   baseLayout,
   bosAlertEmail,
+  directionShiftEmail,
   confirmationEmail,
   welcomeEmail,
   upgradePromptEmail,

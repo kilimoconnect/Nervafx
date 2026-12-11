@@ -173,6 +173,17 @@ module.exports = async function handler(req, res) {
     console.error('[BT-SYNC] BoS alerts error:', (e && e.message) || e);
   }
 
+  // Currency DIRECTION-SHIFT alert — a SEPARATE alert (last 3 Renko bricks turned), on the same trigger.
+  // Independent of the BoS alert and of the candle sync; always non-fatal.
+  let shiftAlerts = null;
+  try {
+    const { runShiftAlerts } = require('../src/shiftAlerts');
+    shiftAlerts = await runShiftAlerts(sb, { source: 'candle-sync' });
+  } catch (e) {
+    shiftAlerts = { ok: false, error: String((e && e.message) || e) };
+    console.error('[BT-SYNC] shift alerts error:', (e && e.message) || e);
+  }
+
   for (const tf of TIMEFRAMES) {
     // Check deadline before starting next timeframe
     if (Date.now() - t0 > DEADLINE_MS) {
@@ -225,6 +236,7 @@ module.exports = async function handler(req, res) {
     elapsed: `${elapsed}s`,
     details: log,
     bosAlerts,
+    shiftAlerts,
   });
 };
 
