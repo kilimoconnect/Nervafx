@@ -590,8 +590,7 @@
   function buildShiftPanel(d){
     var shifts=(d&&d.directionShifts)||[];
     var wrap=document.createElement('div'); wrap.className='pairrank shiftpanel';
-    var h='<h3>Currency Direction Shift '
-      +'<span class="mut" style="font-weight:400">last 3 Renko bricks turned — ▲ two greens after a red · ▼ two reds after a green</span></h3>';
+    var h='<h3>Currency Direction Shift</h3>';
     if(!shifts.length){
       h+='<div class="sub">No currency has a fresh direction shift right now.</div>';
       wrap.innerHTML=h; return wrap;
@@ -605,7 +604,7 @@
         +'<b>'+s.currency+'</b> '+(up?'▲ shift up':'▼ shift down')+pp+age+'</span>';
     });
     chips+='</div>';
-    h+=chips+'<div class="flowcap">A shift = the newest two confirmed bricks have flipped against the brick before them (a reversal that a follow-through brick has held). Currency indices only · same bricks as the cards below · research only, not a trade signal.</div>';
+    h+=chips;
     wrap.innerHTML=h;
     // click a chip → open that currency's single index chart
     wrap.querySelectorAll('.shiftchip').forEach(function(ch){ ch.style.cursor='pointer'; ch.addEventListener('click',function(){ var c=ch.querySelector('b').textContent; S.view='single'; S.kind='index'; S.instrument='IDX:'+c; nav({view:null,instrument:'IDX:'+c}); }); });
