@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { directionShift } = require('../../research/flow/directionShift');
+const { directionShift, shiftAgreesWithPp } = require('../../research/flow/directionShift');
 
 const B = (dirs) => dirs.map((d) => ({ dir: d }));
 
@@ -34,6 +34,23 @@ test('fewer than three bricks → null', () => {
   assert.strictEqual(directionShift(B(['up', 'up'])), null);
   assert.strictEqual(directionShift(B([])), null);
   assert.strictEqual(directionShift(null), null);
+});
+
+test('shiftAgreesWithPp: the turn must match the pp sign', () => {
+  // USD on the card: shift up + pp +3.303 → agrees
+  assert.strictEqual(shiftAgreesWithPp('up', 3.303), true);
+  // NZD: shift down + pp -1.754 → agrees
+  assert.strictEqual(shiftAgreesWithPp('down', -1.754), true);
+  // JPY: shift down but pp still +0.822 → contradiction, dropped
+  assert.strictEqual(shiftAgreesWithPp('down', 0.822), false);
+  // up-turn while pp still negative → contradiction
+  assert.strictEqual(shiftAgreesWithPp('up', -0.5), false);
+  // null / non-finite / exactly zero never agree
+  assert.strictEqual(shiftAgreesWithPp('up', null), false);
+  assert.strictEqual(shiftAgreesWithPp('down', undefined), false);
+  assert.strictEqual(shiftAgreesWithPp('up', NaN), false);
+  assert.strictEqual(shiftAgreesWithPp('up', 0), false);
+  assert.strictEqual(shiftAgreesWithPp('down', 0), false);
 });
 
 test('non-dir entries are ignored; a longer same-colour run before the turn still shifts', () => {

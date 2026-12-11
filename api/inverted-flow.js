@@ -36,7 +36,7 @@ const { coverageForCandles, coverageForIndex } = require('../research/flow/cover
 const { calibrateSteps } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
 const { flowRankScore } = require('../research/flow/flowRank');
-const { directionShift } = require('../research/flow/directionShift');
+const { directionShift, shiftAgreesWithPp } = require('../research/flow/directionShift');
 const { dailyBos, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
@@ -528,12 +528,17 @@ async function computeCompareData(sb, q, asOfMs) {
   if (pairSpeed && pairSpeed.unranked) pairSpeed.unranked.sort(byFlow);
   // DIRECTION-SHIFT read (standalone, independent of the pair gates/ranking): for each currency, do its last
   // three CONFIRMED Renko bricks show a turn — down,up,up (shift up) or up,down,down (shift down)? Built from
-  // the same per-currency index bricks the cards draw. Shift-up currencies first, then shift-down, by |pp|.
+  // the same per-currency index bricks the cards draw. A shift only counts when it AGREES with the currency's
+  // pp sign on the card: shift up needs pp > 0, shift down needs pp < 0 (so a down-turn while pp is still
+  // positive, or vice-versa, is dropped as a contradiction). Shift-up currencies first, then shift-down, by |pp|.
   const directionShifts = [];
   (panels || []).forEach((p) => {
     if (!p || !p.available || !p.flow || !p.flow.blocks) return;
     const sh = directionShift(p.flow.blocks);
-    if (sh) directionShifts.push({ currency: p.currency, dir: sh.dir, lastPp: p.lastPp, step: p.step, lastConfirmMs: p.lastConfirmMs || null });
+    if (!sh) return;
+    const pp = p.lastPp;
+    if (!shiftAgreesWithPp(sh.dir, pp)) return;
+    directionShifts.push({ currency: p.currency, dir: sh.dir, lastPp: pp, step: p.step, lastConfirmMs: p.lastConfirmMs || null });
   });
   directionShifts.sort((a, b) => (a.dir === b.dir ? (Math.abs(b.lastPp || 0) - Math.abs(a.lastPp || 0)) : (a.dir === 'up' ? -1 : 1)));
   return { available: true, directionShifts, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };

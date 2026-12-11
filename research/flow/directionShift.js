@@ -27,4 +27,19 @@ function directionShift(blocks) {
   return null;
 }
 
-module.exports = { directionShift };
+/**
+ * Does a detected shift AGREE with the currency's pp sign on its card?
+ * A shift only counts as real when the turn and the pp point the same way:
+ *   shift up   needs pp > 0   (card up + positive pp)
+ *   shift down needs pp < 0   (card down + negative pp)
+ * A down-turn while pp is still positive (or an up-turn while pp is still negative) is a contradiction and
+ * is dropped. Null / non-finite / exactly-zero pp never agrees.
+ */
+function shiftAgreesWithPp(dir, pp) {
+  if (pp == null || !isFinite(pp)) return false;
+  if (dir === 'up') return pp > 0;
+  if (dir === 'down') return pp < 0;
+  return false;
+}
+
+module.exports = { directionShift, shiftAgreesWithPp };
