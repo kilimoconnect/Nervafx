@@ -103,7 +103,7 @@ async function runBosAlerts(sb, opts = {}) {
   //    carries the FULL current BoS set (`candidates`), not just the fresh ones, so a pair
   //    that is still qualifying (e.g. NZD/USD alerted earlier) rides along when a new pair joins.
   //    force:true — intended alert path, exempt from the global ALERT_EMAILS_DISABLED guard.
-  const template = bosAlertEmail({ asOfUtc, pairs: candidates });
+  const template = bosAlertEmail({ asOfUtc, pairs: candidates, directionShifts: cd.directionShifts || [] });
   const result = await sendBulk(recipients, template, { force: true });
   const sent = Array.isArray(result) && result.length > 0;
 

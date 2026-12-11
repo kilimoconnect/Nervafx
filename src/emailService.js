@@ -1482,12 +1482,24 @@ function _fmtEat(iso) {
 
 function bosAlertEmail(data) {
   const pairs = (data && data.pairs) || [];
+  // Currency DIRECTION-SHIFT highlight: a map currency -> 'up'|'down' for currencies whose last 3 confirmed
+  // index Renko bricks just turned (agreeing with pp). A pair with one or both legs in this set is flagged.
+  const shiftMap = {};
+  ((data && data.directionShifts) || []).forEach((s) => { if (s && (s.dir === 'up' || s.dir === 'down')) shiftMap[s.currency] = s.dir; });
   const rows = pairs.map((p) => {
     const up = p.direction === 'up';
-    const color = up ? '#22c55e' : '#ef4444';
-    const bg = up ? 'rgba(34,197,94,0.10)' : 'rgba(239,68,68,0.10)';
     const arrow = up ? '▲' : '▼';
     const disp = String(p.pair).replace('_', '/');
+    // Which of this pair's two currencies just had a direction shift?
+    const shiftLegs = String(p.pair).split('_').filter((c) => shiftMap[c]);
+    const hasShift = shiftLegs.length > 0;
+    // Highlight a shifted pair: a brighter amber frame/background overrides the direction tint.
+    const color = up ? '#22c55e' : '#ef4444';
+    const bg = hasShift ? 'rgba(245,158,11,0.16)' : (up ? 'rgba(34,197,94,0.10)' : 'rgba(239,68,68,0.10)');
+    const frame = hasShift ? '#f59e0b' : color;
+    const shiftBadge = hasShift
+      ? ' ' + shiftLegs.map((c) => `<span style="color:${shiftMap[c] === 'up' ? '#22c55e' : '#ef4444'};background:rgba(245,158,11,0.18);border:1px solid #f59e0b;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;margin-left:6px">⇄ ${c} ${shiftMap[c] === 'up' ? '▲' : '▼'} shift</span>`).join('')
+      : '';
     const g = (p.gap != null && isFinite(p.gap)) ? (p.gap >= 0 ? '+' : '') + Number(p.gap).toFixed(1) + ' log bps' : '';
     const fmtRel = (x) => (x == null || !isFinite(x)) ? '—' : (x >= 10 ? Math.round(x) : Number(x).toFixed(x < 1 ? 2 : 1)) + '×';
     // A pair qualifies on a trend-direction H1 (or H1+H4) BoS AND both legs fast-for-themselves
@@ -1515,8 +1527,8 @@ function bosAlertEmail(data) {
       ? `<span style="color:#64748b;font-size:11px;margin-left:10px">buy ${fmtRel(p.buyRel)} · sell ${fmtRel(p.sellRel)}</span>` : '';
     // ⭐ Aligned: both currencies agree in direction AND evolution sign (buy up with pp>0, sell down with pp<0).
     const star = p.aligned ? `<span title="Aligned — ${p.strong || ''} up and ${p.weak || ''} down, both with the evolution sign to match" style="font-size:15px;margin-right:4px">⭐</span>` : '';
-    return `<div style="background:${bg};border-left:3px solid ${color};border-radius:6px;padding:10px 14px;margin:6px 0">
-      <span style="color:${color};font-weight:800;font-size:15px">${star}${arrow} ${disp}</span>
+    return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:10px 14px;margin:6px 0">
+      <span style="color:${color};font-weight:800;font-size:15px">${star}${arrow} ${disp}</span>${shiftBadge}
       ${dailyTag}${h1BreakTag}${weekBreakTag}${bosTag}${relTag}
       <span style="color:#94a3b8;font-size:12px;margin-left:10px">${p.strong || ''} buy ▸ ${p.weak || ''} sell</span>
       ${legs}
@@ -1539,7 +1551,7 @@ function bosAlertEmail(data) {
       <p class="sub">${_fmtEat(data.asOfUtc)} · recent daily BoS + trend-direction H4 BoS · ranked by 12h structure · smoothness · movement · leg direction</p>
       ${rows}
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=compare">Open Inverted Flow →</a></p>
-      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one). A ⭐ marks an <b>aligned</b> pair — both currencies agree in direction AND in evolution sign: the buy currency is up with a POSITIVE pp and the sell currency is down with a NEGATIVE pp (a currency can trend up yet still sit below its baseline with a negative pp — that is not aligned). A pair is flagged when BOTH of the following hold: (1) a recent DAILY break of structure in the lean direction — a COMPLETED daily candle (00:00–24:00 EAT) closed above the previous day's high for a buy, or below the previous day's low for a sell, within the last 7 EAT days (the "Daily BoS" badge; today's still-forming day is NOT counted — a break is confirmed only once the EAT day has closed, so an intraday spike does not flip the gate); an extra badge ("H1 &gt; PDH" / "H1 &lt; PDL") appears when TODAY's forming daily candle has already broken the previous weekday's high (buy) or low (sell) on an H1 close — a badge only, not part of the gate; a weekly badge ("H4 &gt; PWH" / "H4 &lt; PWL") appears when THIS week has broken the previous week's high (buy) or low (sell) on an H4 close — also a badge only; both break badges are shown only when aligned with the pair's direction; AND (2) a break of structure in the lean direction on the H4 (the latest closed H4 bar broke its prior-2-bar range), optionally confirmed on the H1 as well (H4 is required — an H1 break on its own does not qualify). This is exactly the 8-Index Compare list plus an H4 BoS. Confirmation SPEED no longer gates the alert — the "relative speed" badge (the slower of the two legs; "buy"/"sell" show each leg) is shown for context only. Pairs are ordered by a composite 12-hour M15 score = structure × smoothness × movement × leg-direction, where price STRUCTURE and SMOOTHNESS lead: structure = ½ range-position (closing at the trend extreme, i.e. making highs for a buy / lows for a sell) + ½ trend fit (R² of a one-way move); smoothness = |net move| ÷ total path (1 = a clean run); movement = favourable net % move; leg-direction counts only whether both/one/neither currency is trending the right way (direction, not size) — so a clean, currently-advancing pair outranks one that merely moved more but has stalled. Same order as the 8-Index Compare list. "Gap since setup" is the signed relative LOG return of the two indices since the setup began (log basis points, baseline-invariant), shown for context — it does not gate the alert. Confirmation speed is an observed feature measured over trading time (weekend/closure gaps stripped); trading performance is UNVALIDATED. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">Each pair's two currencies point opposite ways on their current Renko brick (buy the green one, sell the red one). A ⭐ marks an <b>aligned</b> pair — both currencies agree in direction AND in evolution sign: the buy currency is up with a POSITIVE pp and the sell currency is down with a NEGATIVE pp (a currency can trend up yet still sit below its baseline with a negative pp — that is not aligned). An <b>amber frame</b> and a "⇄ CCY ▲/▼ shift" pill mark a pair where one or both currencies just had a <b>direction shift</b> — its last three confirmed index Renko bricks turned (agreeing with its pp); this is a highlight only, not part of the gate. A pair is flagged when BOTH of the following hold: (1) a recent DAILY break of structure in the lean direction — a COMPLETED daily candle (00:00–24:00 EAT) closed above the previous day's high for a buy, or below the previous day's low for a sell, within the last 7 EAT days (the "Daily BoS" badge; today's still-forming day is NOT counted — a break is confirmed only once the EAT day has closed, so an intraday spike does not flip the gate); an extra badge ("H1 &gt; PDH" / "H1 &lt; PDL") appears when TODAY's forming daily candle has already broken the previous weekday's high (buy) or low (sell) on an H1 close — a badge only, not part of the gate; a weekly badge ("H4 &gt; PWH" / "H4 &lt; PWL") appears when THIS week has broken the previous week's high (buy) or low (sell) on an H4 close — also a badge only; both break badges are shown only when aligned with the pair's direction; AND (2) a break of structure in the lean direction on the H4 (the latest closed H4 bar broke its prior-2-bar range), optionally confirmed on the H1 as well (H4 is required — an H1 break on its own does not qualify). This is exactly the 8-Index Compare list plus an H4 BoS. Confirmation SPEED no longer gates the alert — the "relative speed" badge (the slower of the two legs; "buy"/"sell" show each leg) is shown for context only. Pairs are ordered by a composite 12-hour M15 score = structure × smoothness × movement × leg-direction, where price STRUCTURE and SMOOTHNESS lead: structure = ½ range-position (closing at the trend extreme, i.e. making highs for a buy / lows for a sell) + ½ trend fit (R² of a one-way move); smoothness = |net move| ÷ total path (1 = a clean run); movement = favourable net % move; leg-direction counts only whether both/one/neither currency is trending the right way (direction, not size) — so a clean, currently-advancing pair outranks one that merely moved more but has stalled. Same order as the 8-Index Compare list. "Gap since setup" is the signed relative LOG return of the two indices since the setup began (log basis points, baseline-invariant), shown for context — it does not gate the alert. Confirmation speed is an observed feature measured over trading time (weekend/closure gaps stripped); trading performance is UNVALIDATED. Relative-movement research — not a trade recommendation. Apply your own risk management.</p>
     `),
   };
 }

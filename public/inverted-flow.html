@@ -152,6 +152,11 @@
   .ptbl td.spd.fast{color:var(--up)}.ptbl td.spd.mid{color:var(--text)}.ptbl td.spd.slow{color:var(--yellow)}.ptbl td.spd.na{color:var(--text-muted);font-weight:400}
   .ptbl .lstag{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.04em;padding:1px 5px;border-radius:4px;border:1px solid;vertical-align:middle}
   .ptbl .lstag.up{color:var(--up);border-color:rgba(22,199,132,.5)}.ptbl .lstag.dn{color:var(--dn);border-color:rgba(246,70,93,.5)}
+  /* currency direction-shift highlight on a pair row */
+  .ptbl .shiftb{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px solid var(--yellow);background:color-mix(in srgb,var(--yellow) 14%,transparent);vertical-align:middle;white-space:nowrap}
+  .ptbl .shiftb.up{color:var(--up)}.ptbl .shiftb.dn{color:var(--dn)}
+  .ptbl tr.shiftrow td{background:color-mix(in srgb,var(--yellow) 9%,transparent)}
+  .ptbl tr.shiftrow td:first-child{box-shadow:inset 3px 0 0 var(--yellow)}
   .ptbl .age{display:inline-block;margin-left:5px;font-size:9.5px;font-weight:600;color:var(--text-muted)}
   .ptbl tr.grouphd td{background:color-mix(in srgb,var(--text-muted) 10%,transparent);color:var(--text-muted);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;cursor:default;padding:8px}
   .ptbl tr.grouphd:hover td{background:color-mix(in srgb,var(--text-muted) 10%,transparent)}

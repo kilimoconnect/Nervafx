@@ -617,6 +617,9 @@
   // into the speed-ranked group (pre-sorted: rankedRel) and the unranked group (a leg without a speed).
   function buildPairStrength(d){
     d = d || {};
+    // Currency DIRECTION-SHIFT highlight: a map currency -> 'up'|'down' for currencies whose last 3 confirmed
+    // index Renko bricks just turned (agreeing with pp). A pair with one or both legs in this set is flagged.
+    var shiftMap={}; ((d&&d.directionShifts)||[]).forEach(function(s){ if(s&&(s.dir==='up'||s.dir==='down')) shiftMap[s.currency]=s.dir; });
     var ps = d.pairSpeed || null;
     var allRows = (ps && ps.rows) ? ps.rows : (d.pairRows || []);   // gap-sorted, speed-augmented
     var asOfMs = d.asOfUtc ? Date.parse(d.asOfUtc) : NaN;
@@ -690,6 +693,11 @@
       // sell (red) down with a NEGATIVE pp. (A currency can trend up yet sit below baseline, pp<0 — not aligned.)
       var ppStr=function(v){return v==null?'?':(v>=0?'+':'')+v.toFixed(3)+'pp';};
       var starTag=r.aligned?('<span class="algn" title="Aligned — both legs agree in direction and evolution: '+r.strong+' up ('+ppStr(r.buyPp)+') and '+r.weak+' down ('+ppStr(r.sellPp)+').">⭐</span> '):'';
+      // ⇄ DIRECTION SHIFT: one or both of this pair's currencies just had a direction shift (last 3 confirmed
+      // index Renko bricks turned, agreeing with pp). Highlight the row + a pill per shifted leg. Display only.
+      var shiftLegs=r.pair.split('_').filter(function(c){return shiftMap[c];});
+      var hasShift=shiftLegs.length>0;
+      var shiftBadge=hasShift?(' '+shiftLegs.map(function(c){return '<span class="shiftb '+(shiftMap[c]==='up'?'up':'dn')+'" title="Currency direction shift — '+c+'’s last 3 confirmed index Renko bricks turned '+(shiftMap[c]==='up'?'up (down → up → up)':'down (up → down → down)')+', agreeing with its pp.">⇄ '+c+' '+(shiftMap[c]==='up'?'▲':'▼')+'</span>';}).join('')):'';
       var bage=(r.buySpeed&&r.buySpeed.ageMs!=null)?('<span class="age">'+durStr(r.buySpeed.ageMs)+'</span>'):'';
       var sage=(r.sellSpeed&&r.sellSpeed.ageMs!=null)?('<span class="age">'+durStr(r.sellSpeed.ageMs)+'</span>'):'';
       var sVal=r.pairSpeedScore;
@@ -702,8 +710,8 @@
       var fs=r.flowScore;
       var fsStr=(fs==null)?'—':(fs===0?'0':Number(fs).toPrecision(2));
       var rankCell='<td class="num" style="font-weight:800" title="'+esc(barTip)+'">'+fsStr+'</td>';
-      return '<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+'</td>'
+      return '<tr data-pair="'+r.pair+'"'+(hasShift?' class="shiftrow"':'')+'><td class="num">'+(i+1)+'</td>'
+        +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+shiftBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
         +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+rankCell
