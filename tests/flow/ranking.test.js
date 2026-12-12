@@ -27,13 +27,16 @@ const rowFor = (rows, pair) => rows.find((r) => r.pair === pair);
 // A speed-augmented alert row (what attachPairSpeed produces): the fields `alertable` reads. buyRel/
 // sellRel are each leg's effective relative speed; speedRankable + pairSpeedScore (min) follow from them.
 function augRow(o) {
-  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: null, h4: 'up' }, buyRel: 1.5, sellRel: 1.2, daily: 'auto' }, o || {});
+  const d = Object.assign({ pair: 'EUR_USD', dir: 'up', strong: 'EUR', weak: 'USD', gap: 30, gapDelta: 0, bos: { h1: null, h4: 'up' }, buyRel: 1.5, sellRel: 1.2, daily: 'auto', entry: 'auto' }, o || {});
   const rankable = d.buyRel != null && d.sellRel != null;
   const leanUp = d.dir === 'up';
   // Daily-BoS gate (same as the compare list). 'auto' = a daily BoS in the trend direction (qualifies);
   // pass daily:'up'/'down' for a specific direction, or daily:null for no daily BoS.
   const dailyDir = (d.daily === 'auto') ? (leanUp ? 'up' : 'down') : d.daily;
   const dailyBos = dailyDir ? { dir: dailyDir, barsAgo: 0, forming: true } : null;
+  // Entry-Renko gate. 'auto' = aligned with the lean (qualifies); pass entry:'up'/'down' for a specific
+  // brick direction, or entry:null for no entry brick.
+  const entryDir = (d.entry === 'auto') ? (leanUp ? 'up' : 'down') : d.entry;
   return {
     pair: d.pair, dir: d.dir, leanUp, strong: d.strong, weak: d.weak,
     gap: d.gap, gapDelta: d.gapDelta, bos: d.bos,
@@ -42,6 +45,7 @@ function augRow(o) {
     pairSpeedScore: rankable ? Math.min(d.buyRel, d.sellRel) : null,
     speedRankable: rankable,
     dailyBos, dailyBosQualifies: !!dailyBos && dailyBos.dir === (leanUp ? 'up' : 'down'),
+    entryDir: entryDir || null, entryAligned: !!entryDir && entryDir === (leanUp ? 'up' : 'down'),
   };
 }
 
@@ -255,6 +259,20 @@ test('the daily-BoS gate also applies to the alert', () => {
   // A SHORT setup needs a daily BoS DOWN.
   assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'up', buyRel: 2, sellRel: 2 })]).length, 0, 'short setup + daily up → no alert');
   assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'down', buyRel: 2, sellRel: 2 })]).length, 1, 'short setup + daily down → alerts');
+});
+
+test('the small ENTRY-Renko gate must also be aligned for an alert', () => {
+  // Default augRow entry is aligned → alerts, and the entry direction is carried through.
+  const ok = alertable([augRow({ buyRel: 2, sellRel: 2 })]);
+  assert.strictEqual(ok.length, 1, 'aligned entry brick → alerts');
+  assert.strictEqual(ok[0].entryDir, 'up', 'entry direction carried into the alert row');
+  // Entry brick against the lean (up lean, entry red) → no alert.
+  assert.strictEqual(alertable([augRow({ dir: 'up', entry: 'down', buyRel: 2, sellRel: 2 })]).length, 0, 'entry brick against the trend → no alert');
+  // No entry brick at all → no alert (must be confirmed-aligned to show).
+  assert.strictEqual(alertable([augRow({ entry: null, buyRel: 2, sellRel: 2 })]).length, 0, 'no entry brick → no alert');
+  // A SHORT setup needs a DOWN entry brick.
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'down', entry: 'up', buyRel: 2, sellRel: 2 })]).length, 0, 'short setup + entry up → no alert');
+  assert.strictEqual(alertable([augRow({ dir: 'down', strong: 'USD', weak: 'EUR', bos: { h1: null, h4: 'down' }, daily: 'down', entry: 'down', buyRel: 2, sellRel: 2 })]).length, 1, 'short setup + entry down → alerts');
 });
 
 test('H4 alone and H4+H1 both qualify; sources names the timeframes', () => {

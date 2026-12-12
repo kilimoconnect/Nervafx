@@ -28,7 +28,8 @@ const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel } = require('../
 const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
-const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION } = require('../research/flow/config');
+const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision } = require('../research/flow/config');
+const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
 const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS } = require('../research/flow/ranking');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
@@ -317,6 +318,27 @@ async function calibratedIndexSteps(sb, calBaseMs) {
   _calCache = { key, data };
   return data;
 }
+
+// ── Per-pair ENTRY Renko step calibration (small entry Renko; trailing 90-day, cached once per EAT day) ──
+// Each pair's entry step is calibrated from its OWN last-90-day mean daily price range: base = range /
+// targetBricksPerDay (the big cadence), entry = base / 3. H1 high/low gives a faithful daily range and is
+// light; computed once per EAT day. A failure leaves steps empty → the entry gate stays inert (fail open,
+// so a data hiccup never empties the list). Returns { PAIR: entryStep|null }.
+let _entryCalCache = { key: null, steps: null };
+async function calibratedEntrySteps(sb, calBaseMs) {
+  const key = 'e' + calBaseMs;
+  if (_entryCalCache.key === key && _entryCalCache.steps) return _entryCalCache.steps;
+  let steps = {};
+  try {
+    const fromMs = calBaseMs - ENTRY.lookbackDays * DAY_MS;
+    const by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(calBaseMs) }, 8);
+    PAIRS.forEach((p) => { const r = pairDailyRange(by[p], ENTRY.minPointsPerDay); steps[p] = pairEntryStep(p, r, ENTRY) || null; });
+  } catch (e) {
+    steps = {};
+  }
+  _entryCalCache = { key, steps };
+  return steps;
+}
 // ?step, when supplied, is a FLAT absolute override applied to EVERY currency (for experimentation /
 // the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
 function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
@@ -484,10 +506,22 @@ async function computeCompareData(sb, q, asOfMs) {
   // Computed from the pair's H4 bars. Surfaced per row as `weekBreak`.
   const weekBreakByPair = {};
   PAIRS.forEach((p) => { const wb = currentWeekBreakH4(h4by[p], cutoffMs, H4_MS); if (wb) weekBreakByPair[p] = wb; });
-  // Colour + SPEED + MOVEMENT pair ranking, then the daily-BoS gate: augment the gated gap rows with each
-  // leg's effective relative speed, the pair speed score (the slower leg), the 6h move, and the combined
-  // ranking score; keep only pairs with a recent daily BoS in the trend direction; split ranked/unranked.
-  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair);
+  // Small per-pair ENTRY Renko (entry timing): build a FINER Renko on each pair's own M5 closes using its
+  // per-pair 90-day-calibrated entry step (base ÷ 3), and read the latest confirmed brick direction. A pair
+  // is listed/alerted only if this entry brick's colour agrees with its lean (LONG→up, SHORT→down). On any
+  // failure entryByPair stays null → the gate is inert (fail open; never empties the list on a data hiccup).
+  let entryByPair = null;
+  try {
+    const entrySteps = await calibratedEntrySteps(sb, dayStart(cutoffMs));
+    const m5entry = await loadM5Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - ENTRY.buildDays * DAY_MS), toIso: iso(cutoffMs) }, 8);
+    entryByPair = {};
+    PAIRS.forEach((p) => { const st = entrySteps[p]; const eb = st ? entryBrick(m5entry[p], st, pairPrecision(p), cutoffMs, M5_MS) : null; if (eb) entryByPair[p] = eb; });
+  } catch (e) { entryByPair = null; }
+  // Colour + SPEED + MOVEMENT pair ranking, then the daily-BoS gate + the small-entry-Renko alignment gate:
+  // augment the gated gap rows with each leg's effective relative speed, the pair speed score (the slower
+  // leg), the 6h move and the combined ranking score; keep only pairs with a recent trend-direction daily
+  // BoS AND an aligned entry brick; split ranked/unranked.
+  const pairSpeed = attachPairSpeed(pairRowsGated, speedByCcy, move6hByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair, entryByPair);
   // ALIGNED flag (⭐): a pair whose BOTH currencies agree in direction AND in evolution sign — the buy
   // (green) currency is up WITH a positive pp, and the sell (red) currency is down WITH a negative pp.
   // Direction alone is the listing condition; alignment adds the pp-sign agreement (a currency can be

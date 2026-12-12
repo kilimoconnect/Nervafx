@@ -244,13 +244,15 @@ const MOVE_BOOST_CAP_PCT = 2.0;
  *               by its measured leg (see pairScore), so a fresh setup is no longer demoted below slow pairs.
  *   unranked  — NEITHER leg has a measurable speed; gap ↓ → pair (so the group is still sensible).
  */
-function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair) {
+function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakByPair, weekBreakByPair, entryByPair) {
   speedByCcy = speedByCcy || {};
   moveByPair = moveByPair || {};
   const dailyGateOn = dailyBosByPair != null;   // when a map is supplied, the daily-BoS gate is enforced
   dailyBosByPair = dailyBosByPair || {};
   h1BreakByPair = h1BreakByPair || {};          // BADGE ONLY (today broke prev weekday on an H1 close); no gate
   weekBreakByPair = weekBreakByPair || {};      // BADGE ONLY (this week broke prev week high/low on an H4 close); no gate
+  const entryGateOn = entryByPair != null;      // when a map is supplied, the small-entry-Renko gate is enforced
+  entryByPair = entryByPair || {};
   const out = (rows || []).map((r) => {
     const buyRec = speedByCcy[r.strong], sellRec = speedByCcy[r.weak];
     const relScore = pairScore(buyRec, sellRec, 'effectiveRelative');
@@ -273,6 +275,12 @@ function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakBy
     // the pair is NOT listed. When no daily-BoS map is supplied the gate is inert (qualifies = true).
     const dbos = dailyBosByPair[r.pair] || null;
     const dailyBosQualifies = !dailyGateOn || (!!dbos && dbos.dir === (r.leanUp ? 'up' : 'down'));
+    // Small per-pair ENTRY Renko gate: its latest confirmed brick colour must agree with the lean
+    // (LONG → up, SHORT → down). When no entry map is supplied the gate is inert (qualifies = true).
+    const entry = entryByPair[r.pair] || null;
+    const entryDir = entry ? entry.dir : null;
+    const entryStep = entry ? entry.step : null;
+    const entryAligned = !entryGateOn || (!!entry && entry.dir === (r.leanUp ? 'up' : 'down'));
     return {
       ...r,
       buySpeed: speedView(buyRec), sellSpeed: speedView(sellRec),
@@ -280,19 +288,23 @@ function attachPairSpeed(rows, speedByCcy, moveByPair, dailyBosByPair, h1BreakBy
       meanEffectiveRelative: meanRel, speedRankable,
       move6hPct: movePct, moveAlignedPct, move6h: mv, combinedScore,
       dailyBos: dbos, dailyBosQualifies,
+      entryDir, entryStep, entryAligned,
       h1DayBreak: h1BreakByPair[r.pair] || null,   // badge only — does not affect ranking or the gate
       weekBreak: weekBreakByPair[r.pair] || null,  // badge only — this week vs prev-week high/low on an H4 close
     };
   });
   const byGap = (a, b) => (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
-  const gated = out.filter((r) => r.dailyBosQualifies);
+  // Both gates must pass to be listed: the daily-BoS direction gate AND the small-entry-Renko alignment.
+  const gated = out.filter((r) => r.dailyBosQualifies && r.entryAligned);
   const rankedRel = gated.filter((r) => r.speedRankable).sort((a, b) =>
     (b.combinedScore - a.combinedScore) || (b.pairSpeedScore - a.pairSpeedScore)
     || (b.meanEffectiveRelative - a.meanEffectiveRelative) || byGap(a, b));
   const unranked = gated.filter((r) => !r.speedRankable).sort(byGap);
-  // How many active-setup pairs the daily-BoS gate removed from the list (for the UI note).
+  // How many active-setup pairs each gate removed from the list (for the UI notes).
   const dailyBosHidden = dailyGateOn ? out.filter((r) => !r.dailyBosQualifies).length : 0;
-  return { rows: out, rankedRel, unranked, dailyBosHidden, dailyGateOn };
+  // Pairs that pass the daily gate but are dropped only because the entry Renko is not yet aligned.
+  const entryHidden = entryGateOn ? out.filter((r) => r.dailyBosQualifies && !r.entryAligned).length : 0;
+  return { rows: out, rankedRel, unranked, dailyBosHidden, dailyGateOn, entryHidden, entryGateOn };
 }
 
 module.exports = { eventSpeeds, currencySpeed, speedView, pairSpeedScore, attachPairSpeed, median, MOVE_BOOST_CAP_PCT };

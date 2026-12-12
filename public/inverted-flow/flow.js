@@ -646,6 +646,8 @@
     // notes
     var notes=[];
     if(bosOnly&&nBosHidden>0) notes.push('<b class="hid">'+nBosHidden+' setup'+(nBosHidden===1?'':'s')+' without an H4 BoS hidden</b> by the filter.');
+    var nEntryHidden=(ps&&ps.entryHidden)||0;
+    if(nEntryHidden>0) notes.push('<b class="hid">'+nEntryHidden+' setup'+(nEntryHidden===1?'':'s')+' waiting for entry-Renko alignment hidden</b> (the small M5 entry brick is not yet in the trade direction).');
     if(notes.length) h+='<div class="sub">'+notes.join('<br>')+'</div>';
 
     // Momentum-window label: the gap Δ window is clamped to the setup start, so a setup younger than one
@@ -670,6 +672,10 @@
       var gpos=r.gap>=0, gcol=gpos?'var(--up)':'var(--dn)', gstr=(gpos?'+':'')+Number(r.gap).toFixed(1);
       var srcs=bosSrcs(r);
       var bosBadge=srcs.length?(' <span class="bos '+(r.leanUp?'up':'dn')+'" title="Break of structure in the lean direction ('+srcs.join(' + ')+'). H4 is required; H1 only rides along with H4 — never H1 alone.">'+srcs.join('+')+' BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // Small per-pair ENTRY Renko: latest confirmed M5 brick, aligned with the lean (it's a gate, so shown
+      // rows are always aligned). Step shown in pips for context.
+      var entPips=(r.entryStep!=null&&r.entryStep>0)?(r.entryStep/pipOf(r.pair)).toFixed(1):null;
+      var entTag=r.entryDir?(' <span class="ent '+(r.leanUp?'up':'dn')+'" title="Small M5 entry Renko aligned with the trade direction — its latest confirmed brick is '+(r.entryDir==='up'?'green (up)':'red (down)')+(entPips?('; per-pair step '+entPips+' pip (90-day ÷3)'):'')+'. Entry timing only.">Entry '+(r.leanUp?'▲':'▼')+'</span>'):'';
       // Badge only (no gate). Shown ONLY when the break is ALIGNED with the pair's trend (lean): a LONG
       // (leanUp) shows the up break, a SHORT shows the down break — a counter-trend break is hidden.
       // TODAY's forming daily candle vs the PREVIOUS weekday's high/low on an H1 close.
@@ -711,7 +717,7 @@
       var fsStr=(fs==null)?'—':(fs===0?'0':Number(fs).toPrecision(2));
       var rankCell='<td class="num" style="font-weight:800" title="'+esc(barTip)+'">'+fsStr+'</td>';
       return '<tr data-pair="'+r.pair+'"'+(hasShift?' class="shiftrow"':'')+'><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+hbBadge+wkBadge+impBadge+shiftBadge+'</td>'
+        +'<td class="pair">'+starTag+r.pair.replace('_','/')+lsTag+bosBadge+entTag+hbBadge+wkBadge+impBadge+shiftBadge+'</td>'
         +'<td class="s" title="latest brick confirmed '+durStr(r.buySpeed&&r.buySpeed.ageMs)+' ago">'+r.strong+' ▲'+bage+'</td>'
         +'<td class="w" title="latest brick confirmed '+durStr(r.sellSpeed&&r.sellSpeed.ageMs)+' ago">'+r.weak+' ▼'+sage+'</td>'
         +spdCell(r.buySpeed)+spdCell(r.sellSpeed)+score+rankCell

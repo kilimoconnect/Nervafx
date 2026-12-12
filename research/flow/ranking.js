@@ -341,6 +341,13 @@ function dailyBosQualifies(r) {
   return !!r && r.dailyBosQualifies === true;
 }
 
+// The small per-pair ENTRY Renko gate (same gate as the 8-Index Compare list): the pair's finer M5 entry
+// Renko must have its latest confirmed brick colour agreeing with the lean (LONG→up, SHORT→down).
+// attachPairSpeed attaches `entryAligned`; a row without it (un-augmented) does NOT qualify.
+function entryQualifies(r) {
+  return !!r && r.entryAligned === true;
+}
+
 // The alert trigger set: a pair alerts when it is ON THE 8-INDEX COMPARE LIST (active opposing setup with a
 // recent trend-direction DAILY BoS — the list gate) AND has a trend-direction intraday BoS on the H4 (H4
 // alone, or H4+H1 — never H1 alone). Confirmation SPEED no longer gates — it is reported for context only
@@ -355,7 +362,7 @@ function alertable(rows, opts) {
   opts = opts || {};
   const minRel = (opts.minRelative != null) ? opts.minRelative : null;   // null = speed does NOT gate
   return (rows || [])
-    .filter((r) => hasBos(r) && dailyBosQualifies(r) && (minRel == null || speedQualifies(r, minRel)))
+    .filter((r) => hasBos(r) && dailyBosQualifies(r) && entryQualifies(r) && (minRel == null || speedQualifies(r, minRel)))
     .map((r) => ({
       pair: r.pair, direction: r.dir, strong: r.strong, weak: r.weak, gap: r.gap,
       gapDelta: (r.gapDelta != null ? r.gapDelta : null),
@@ -368,6 +375,8 @@ function alertable(rows, opts) {
       // Badge only (no gate): has THIS EAT week broken the PREVIOUS week's high/low on an H4 close?
       // { up, down } (or null). Rendered in the email as an "H4 > PWH" / "H4 < PWL" pill.
       weekBreak: r.weekBreak || null,
+      // Small entry Renko: its latest confirmed brick direction (always aligned here, since it's gated on).
+      entryDir: r.entryDir || null, entryStep: (r.entryStep != null ? r.entryStep : null),
       // ⭐ Aligned: both currencies agree in direction AND evolution sign (buy up & pp>0, sell down & pp<0).
       aligned: r.aligned === true,
       buyPp: (r.buyPp != null ? r.buyPp : null), sellPp: (r.sellPp != null ? r.sellPp : null),
@@ -387,4 +396,4 @@ function alertable(rows, opts) {
       || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
 }
 
-module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, dailyBosQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };
+module.exports = { dirSeries, rankedSetups, participationSeries, movementSeries, movementByCurrency, isAligned, hasBos, bosSources, isImproving, speedQualifies, dailyBosQualifies, entryQualifies, alertable, gapBps, GAP_MIN_BPS, GAP_FLOOR_BPS, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, ALERT_MIN_RELATIVE };

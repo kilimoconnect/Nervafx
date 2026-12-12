@@ -72,10 +72,10 @@ module.exports = async function handler(req, res) {
       const asOfMs = Date.now();
       const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
       const live = cd.available ? alertable((cd.pairSpeed && cd.pairSpeed.rows) || cd.pairRowsGated || cd.pairRows) : [];
-      const pairs = live.length ? live : [{ pair: 'EUR_USD', direction: 'up', strong: 'EUR', weak: 'USD', gap: 0, relative: 1.0, daily: 'up', sources: ['H1'] }];
+      const pairs = live.length ? live : [{ pair: 'EUR_USD', direction: 'up', strong: 'EUR', weak: 'USD', gap: 0, relative: 1.0, daily: 'up', sources: ['H4'], entryDir: 'up' }];
       const asOfUtc = new Date(cd.available ? cd.cutoffMs : asOfMs).toISOString();
 
-      const tpl = bosAlertEmail({ asOfUtc, pairs });
+      const tpl = bosAlertEmail({ asOfUtc, pairs, directionShifts: (cd.directionShifts || []) });
       tpl.subject = '[TEST] ' + tpl.subject + (live.length ? '' : ' (sample)');
       const result = await sendBulk(recipients, tpl, { force: true });
       const sent = Array.isArray(result) && result.length > 0;

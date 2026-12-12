@@ -144,6 +144,11 @@
   .bos.up{color:var(--up);border-color:rgba(22,199,132,.5);background:rgba(22,199,132,.1)}
   .bos.dn{color:var(--dn);border-color:rgba(246,70,93,.5);background:rgba(246,70,93,.1)}
   .ptbl .pair .bos{margin-left:6px}
+  /* small per-pair entry-Renko alignment pill (solid, to stand apart from the hollow BoS pills) */
+  .ent{display:inline-flex;align-items:center;gap:2px;font-size:9.5px;font-weight:800;letter-spacing:.02em;padding:1px 6px;border-radius:5px;border:1px solid;white-space:nowrap;vertical-align:middle}
+  .ent.up{color:#061;background:var(--up);border-color:var(--up)}
+  .ent.dn{color:#300;background:var(--dn);border-color:var(--dn)}
+  .ptbl .pair .ent{margin-left:6px}
   .imp{display:inline-flex;align-items:center;gap:2px;font-size:9.5px;font-weight:800;letter-spacing:.02em;padding:1px 6px;border-radius:5px;border:1px solid;white-space:nowrap;vertical-align:middle;color:var(--up);border-color:rgba(22,199,132,.5);background:rgba(22,199,132,.1)}
   .ptbl .pair .imp{margin-left:6px}
   .ptbl td.mom.up{color:var(--up);font-weight:700}.ptbl td.mom.dn{color:var(--dn);font-weight:700}.ptbl td.mom.flat{color:var(--text-muted)}
