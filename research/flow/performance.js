@@ -1,0 +1,115 @@
+'use strict';
+
+/**
+ * NervaFX Inverted Flow — tracked-pair PERFORMANCE (pure, deterministic).
+ *
+ * The 8-Index Compare list / email flag a pair when it "qualifies for the alert": an active opposing
+ * setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY
+ * Renko (and a positive gap). This view tracks each such pair FROM the moment it first qualified in its
+ * current lean episode UNTIL the lean (the big per-currency Renko direction for the pair) flips, and
+ * reports how the pair's own price has moved in the trade direction since that first trigger.
+ *
+ * It is CALCULATION-based, not email-history based: everything is derived from the per-bar series at the
+ * selected cutoff, so moving the date selector into the past reproduces exactly the pairs that were being
+ * tracked then. For each pair:
+ *   - the lean episode = the current contiguous run where the two currencies' confirmed bricks oppose the
+ *     same way (identical to the setup logic in rankedSetups); its start is the setup/gap baseline.
+ *   - the TRIGGER = the FIRST bar in that episode where the full gate holds: daily BoS == lean, H4 BoS ==
+ *     lean, entry brick == lean, both forming bricks aligned, and gap-since-start > the floor.
+ *   - PERFORMANCE = the pair's close move from the trigger bar to the cutoff, signed by the lean (positive
+ *     = favourable), in pips and %. Removed once the lean flips (a new episode has no carried trigger).
+ *
+ * Research only — a record of how flagged setups travelled, not an order, fill or profitability claim.
+ */
+
+const { gapBps, GAP_FLOOR_BPS } = require('./ranking');
+
+/**
+ * opts:
+ *   series      { CCY: { ms:[], pp:[], dir:[], formDir:[] } } — index-aligned to one synchronized grid
+ *   pairs       array of pair ids to consider (e.g. the pairs with an active setup at the cutoff)
+ *   bosByBar    { PAIR: [ {h1,h4}|null, ... ] }   per-bar intraday BoS direction
+ *   dailyByBar  { PAIR: [ 'up'|'down'|null, ... ] } per-bar daily BoS direction
+ *   entryByBar  { PAIR: [ 'up'|'down'|null, ... ] } per-bar small-entry-Renko brick direction
+ *   priceAt     function(pair, ms) -> close price at/just before ms, or null
+ *   pipOf       function(pair) -> pip size
+ *   gapFloor    minimum gap (log bps) for the trigger (defaults to GAP_FLOOR_BPS)
+ * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
+ *   favPips, favPct, gap, durationMs }], best-performing first.
+ */
+function trackPerformance(opts) {
+  opts = opts || {};
+  const series = opts.series || {};
+  const pairs = opts.pairs || [];
+  const bosByBar = opts.bosByBar || {};
+  const dailyByBar = opts.dailyByBar || {};
+  const entryByBar = opts.entryByBar || {};
+  const priceAt = opts.priceAt || (() => null);
+  const pipOf = opts.pipOf || (() => 0.0001);
+  const gapFloor = (opts.gapFloor != null) ? opts.gapFloor : GAP_FLOOR_BPS;
+
+  // Canonical timeline (longest currency ms — all share the grid).
+  let ms = null;
+  Object.keys(series).forEach((c) => { const s = series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; });
+  if (!ms || ms.length < 2) return [];
+  const N = ms.length, last = N - 1;
+
+  const out = [];
+  pairs.forEach((pair) => {
+    const pq = pair.split('_'), b = pq[0], q = pq[1];
+    const sb = series[b], sq = series[q];
+    if (!sb || !sq || !sb.dir || !sq.dir) return;
+    const n = Math.min(sb.dir.length, sq.dir.length, N);
+    if (n < 2) return;
+    // Current lean episode (same walk as rankedSetups): lean/startIdx end on the final contiguous run.
+    let lean = null, startIdx = -1;
+    for (let i = 0; i < n; i++) {
+      const db = sb.dir[i], dq = sq.dir[i];
+      const opposite = !!db && !!dq && db !== dq;
+      if (!opposite) { lean = null; startIdx = -1; continue; }
+      const cur = (db === 'up') ? 'up' : 'down';
+      if (lean !== cur) { lean = cur; startIdx = i; }
+    }
+    if (lean == null || startIdx < 0) return;   // no active setup at the cutoff → not tracked
+    const L = lean, L0 = startIdx, baseUp = (L === 'up');
+    const green = baseUp ? b : q, red = baseUp ? q : b;
+    const gs = series[green], rs = series[red];
+    const pb = bosByBar[pair] || null, pd = dailyByBar[pair] || null, pe = entryByBar[pair] || null;
+    // First bar in [L0, last] where the FULL gate holds.
+    let trig = -1;
+    for (let i = L0; i <= last && i < n; i++) {
+      const dailyOK = !!pd && pd[i] === L;
+      if (!dailyOK) continue;
+      const bb = pb ? pb[i] : null;
+      const h4OK = !!(bb && bb.h4 === L);     // H4 required (H1 only rides along) — never H1 alone
+      if (!h4OK) continue;
+      const entryOK = !!pe && pe[i] === L;    // small entry Renko aligned with the lean
+      if (!entryOK) continue;
+      const formOK = (gs.formDir && rs.formDir) ? (gs.formDir[i] === 'up' && rs.formDir[i] === 'down') : true;
+      if (!formOK) continue;
+      const gapi = gapBps(gs.pp, rs.pp, L0, i);
+      if (!(gapi > gapFloor)) continue;
+      trig = i; break;
+    }
+    if (trig < 0) return;   // never triggered in this episode → not shown
+    const triggerMs = ms[trig];
+    const entryPrice = priceAt(pair, triggerMs), nowPrice = priceAt(pair, ms[last]);
+    if (entryPrice == null || nowPrice == null || !isFinite(entryPrice) || !isFinite(nowPrice) || entryPrice === 0) return;
+    const raw = nowPrice - entryPrice;
+    const fav = baseUp ? raw : -raw;           // positive = favourable to the trade direction
+    const pip = pipOf(pair) || 0.0001;
+    const favPips = fav / pip;
+    const favPct = (fav / entryPrice) * 100;
+    const gapNow = gapBps(gs.pp, rs.pp, L0, last);
+    out.push({
+      pair, dir: L, leanUp: baseUp, strong: green, weak: red,
+      triggerMs, triggerIdx: trig, entryPrice, nowPrice,
+      favPips, favPct, gap: gapNow, durationMs: ms[last] - triggerMs,
+    });
+  });
+  // Best-performing first (favourable pips desc), then wider gap, then pair name (deterministic).
+  out.sort((a, b) => (b.favPips - a.favPips) || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
+  return out;
+}
+
+module.exports = { trackPerformance };

@@ -79,7 +79,7 @@
     kind: qp('instrument') && qp('instrument').indexOf('IDX:')===0 ? 'index' : (qp('kind')||'pair'),
     instrument: qp('instrument') || 'EUR_USD',
     mode: 'close',
-    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':'single'),
+    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':(qp('view')==='performance'?'performance':'single')),
     resolution: qp('resolution') || 'M5',
     step: qp('step') ? parseFloat(qp('step')) : null,
     asOf: qp('asOf') ? +qp('asOf') : null,
@@ -107,6 +107,7 @@
     var p={};
     if(S.view==='compare'){p.view='compare';}
     else if(S.view==='participation'){p.view='participation';}
+    else if(S.view==='performance'){p.view='performance';}
     else if(S.view==='sim'){p.view='sim';}
     else {p.instrument=S.instrument; if(S.kind==='pair')p.resolution=S.resolution;}
     if(S.step!=null)p.step=S.step;
@@ -122,6 +123,7 @@
     if(S.view==='sim') return '/api/inverted-flow?mode=sim';
     if(S.view==='compare'){var u='/api/inverted-flow?view=compare'; if(S.step!=null)u+='&step='+S.step; if(S.asOf)u+='&asOf='+S.asOf; if(S.date)u+='&date='+encodeURIComponent(S.date); return u;}
     if(S.view==='participation'){var up='/api/inverted-flow?view=participation'; if(S.step!=null)up+='&step='+S.step; if(S.asOf)up+='&asOf='+S.asOf; return up;}
+    if(S.view==='performance'){var upf='/api/inverted-flow?view=performance'; if(S.asOf)upf+='&asOf='+S.asOf; return upf;}
     var u='/api/inverted-flow?instrument='+encodeURIComponent(S.instrument);
     if(S.kind==='pair')u+='&resolution='+S.resolution;
     if(S.step!=null)u+='&step='+S.step;
@@ -521,6 +523,56 @@
     tbl.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }
 
+  // PAIR PERFORMANCE view: pairs that qualified for the alert, tracked from the first trigger in the
+  // current lean episode until the direction flips. Performance = the pair's own price move in the trade
+  // direction since the trigger (pips + %). Calculation-based; the date selector replays the past.
+  function renderPerformance(){
+    var d=S.data||{}; host.innerHTML='';
+    if(d.available===false){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Performance data unavailable: '+(d.reason||'no data'); host.appendChild(nb); return; }
+    var rows=d.rows||[];
+    var head=document.createElement('div'); head.className='cmpHead';
+    head.innerHTML='<h3 class="cmpTitle">Pair Performance · tracked alert setups</h3>'
+      +'<div class="cmpMeta">each pair that qualified for the alert, from its <b>first trigger</b> until the <b>direction flips</b> · move = the pair’s own price in the trade direction since the trigger · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
+    host.appendChild(head);
+    var wrap=document.createElement('div'); wrap.className='pairrank';
+    if(!rows.length){ wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.</div>'; host.appendChild(wrap); return; }
+    var maxAbs=1; rows.forEach(function(r){ var a=Math.abs(r.favPips||0); if(a>maxAbs)maxAbs=a; });
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · best move first</span></h3>';
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
+      +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
+      +'<th title="When the pair first met the full alert gate in the current direction (EAT)">Triggered</th>'
+      +'<th class="num" title="Pair midpoint close at the trigger">Entry</th>'
+      +'<th class="num" title="Pair midpoint close now / at the selected time">Now</th>'
+      +'<th class="num" title="Move in the trade direction since the trigger (pips) — green favourable, red adverse">Move&nbsp;(pips)</th>'
+      +'<th class="num" title="Move in the trade direction since the trigger (percent)">Move&nbsp;%</th>'
+      +'<th class="num" title="Signed relative-strength gap since the setup began (log basis points)">Gap</th>'
+      +'<th style="width:16%" title="Favourable/adverse move magnitude">&nbsp;</th></tr></thead><tbody>';
+    rows.forEach(function(r,i){
+      var disp=r.pair.replace('_','/');
+      var ls=' <span class="lstag '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'LONG':'SHORT')+'</span>';
+      var pos=(r.favPips||0)>=0, col=pos?'var(--up)':'var(--dn)';
+      var pips=(pos?'+':'')+Number(r.favPips||0).toFixed(1);
+      var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
+      var trTs=r.triggerUtc?eatStamp(Date.parse(r.triggerUtc)):'—';
+      var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' ago'):'';
+      var ep=(r.entryPrice!=null)?Number(r.entryPrice).toFixed(precOf(r.pair)):'—';
+      var np=(r.nowPrice!=null)?Number(r.nowPrice).toFixed(precOf(r.pair)):'—';
+      var barw=Math.max(4,Math.round(Math.abs(r.favPips||0)/maxAbs*100));
+      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
+        +'<td class="pair">'+disp+ls+'</td>'
+        +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
+        +'<td class="s" title="'+durAgo+'">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
+        +'<td class="num">'+ep+'</td><td class="num">'+np+'</td>'
+        +'<td class="num" style="color:'+col+';font-weight:800">'+pips+'</td>'
+        +'<td class="num" style="color:'+col+'">'+pct+'</td>'
+        +'<td class="num">'+((r.gap>=0?'+':'')+Number(r.gap||0).toFixed(1))+'</td>'
+        +'<td><span class="bar" style="width:'+barw+'%;background:'+col+'"></span></td></tr>';
+    });
+    h+='</tbody></table>';
+    wrap.innerHTML=h; host.appendChild(wrap);
+    wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
+  }
+
   // Render the pair ranking the server computed (research/flow/ranking.js rankedSetups): pairs with an
   // ACTIVE opposing-currency setup (two currencies' current Renko bricks point opposite ways — green =
   // buy, red = sell), ranked by the SIGNED GAP since each setup began. Rows already arrive gap-sorted.
@@ -772,8 +824,8 @@
       if(m.kind==='pair')sub='step <b>'+m.step+'</b> ('+m.stepPips+' pip) · <b>'+m.resolution+' closes</b> · width = received closes';
       else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b> · continuous '+((m.lookbackDays)||45)+'-day engine (matches 8-Index Compare) · width = basket snapshots';
     }
-    // the compare & participation views render their own title/coverage inside #host — keep header empty
-    var ownHead=(S.view==='compare'||S.view==='participation');
+    // the compare, performance & participation views render their own title/coverage inside #host — keep header empty
+    var ownHead=(S.view==='compare'||S.view==='participation'||S.view==='performance');
     hdr.innerHTML=ownHead?'':('<div class="chrow"><span class="chTitle">'+esc(title)+'</span></div><div class="chSub">'+sub+'</div>');
     // coverage
     var c='';
@@ -787,6 +839,12 @@
     cov.innerHTML=ownHead?'':c;
     // legend
     var leg=document.getElementById('legend');
+    if(S.view==='performance'){
+      leg.innerHTML='<span class="k">tracked from first alert trigger → until the direction flips</span>'
+        +'<span class="k">move = pair price in the trade direction since trigger (pips · %)</span>'
+        +'<span class="k">calculation-based · select date &amp; time to see the past</span>';
+      var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
+    }
     if(S.view==='participation'){
       leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of qualifying pairs (log bps)</span>'
         +'<span class="k">0 when none qualify · higher = more/deeper qualifying setups</span>'
@@ -832,6 +890,7 @@
     document.getElementById('stepIn').parentElement.style.display = (S.view==='single'&&S.chartType!=='candles'&&S.kind==='pair')?'inline-flex':'none';
     if(S.view==='compare'){ destroyLW(); destroyPLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='participation'){ destroyLW(); renderParticipation(); document.getElementById('replaybar').style.display='none'; }
+    else if(S.view==='performance'){ destroyLW(); destroyPLW(); renderPerformance(); document.getElementById('replaybar').style.display='none'; }
     else { destroyPLW(); renderSingle(); renderReplay(); }
     syncControls();
   }
@@ -855,12 +914,12 @@
     var m=S.data&&S.data.meta;
     var stepIn=document.getElementById('stepIn'), unit=document.getElementById('stepUnit'), lbl=document.getElementById('stepLbl');
     if(m){ stepIn.value=m.step; if(m.kind==='index'){unit.textContent='pp';lbl.textContent='Step';stepIn.step='0.01';}else{unit.textContent='('+m.stepPips+' pip)';lbl.textContent='Step';stepIn.step=String(m.pip);} }
-    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation')?'none':'inline-flex';
+    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation'||S.view==='performance')?'none':'inline-flex';
   }
 
   // wire events
   document.querySelectorAll('#kindSeg button').forEach(function(b){b.onclick=function(){ S.kind=b.getAttribute('data-kind'); S.instrument = S.kind==='index'?'IDX:EUR':'EUR_USD'; S.step=null; S.view='single'; nav({view:null,instrument:S.instrument, resolution:S.kind==='pair'?S.resolution:null}); };});
-  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
+  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='performance')nav({view:'performance',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
   document.querySelectorAll('#resSeg button').forEach(function(b){b.onclick=function(){ S.resolution=b.getAttribute('data-res'); S.step=null; nav({resolution:S.resolution,step:null}); };});
   document.getElementById('instSel').onchange=function(){ S.instrument=this.value; S.kind=this.value.indexOf('IDX:')===0?'index':'pair'; nav({instrument:S.instrument}); };
   document.getElementById('instSearch').oninput=function(){ buildInstruments(); };
@@ -889,7 +948,7 @@
     if(window.innerWidth===_lastW) return;            // height-only (mobile toolbar) → ignore
     _lastW=window.innerWidth;
     if(_rzT)clearTimeout(_rzT);
-    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
+    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='performance')renderPerformance(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
   });
 
   buildInstruments();

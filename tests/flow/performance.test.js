@@ -1,0 +1,85 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { trackPerformance } = require('../../research/flow/performance');
+
+const M15 = 15 * 60 * 1000;
+// 10-bar synchronized timeline.
+const N = 10;
+const ms = Array.from({ length: N }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15);
+
+// EUR up throughout, USD down throughout → EUR_USD is a LONG setup from bar 0.
+function baseSeries() {
+  return {
+    EUR: { ms, pp: ms.map((_, i) => +(i * 0.10).toFixed(4)), dir: ms.map(() => 'up'), formDir: ms.map(() => 'up') },
+    USD: { ms, pp: ms.map((_, i) => +(-i * 0.10).toFixed(4)), dir: ms.map(() => 'down'), formDir: ms.map(() => 'down') },
+  };
+}
+// price rises 10 pip/bar → favourable for a LONG.
+const priceAt = (pair, atMs) => { const i = ms.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
+const pipOf = () => 0.0001;
+
+function maps(opts) {
+  const daily = ms.map((_, i) => i >= (opts.dailyFrom) ? 'up' : null);
+  const bos = ms.map((_, i) => i >= (opts.bosFrom) ? { h1: null, h4: 'up' } : null);
+  const entry = ms.map((_, i) => i >= (opts.entryFrom) ? 'up' : null);
+  return { dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } };
+}
+
+test('trigger = first bar where daily + H4 + entry + form + gap all hold; perf signed by lean', () => {
+  const m = maps({ dailyFrom: 2, bosFrom: 3, entryFrom: 4 });
+  const rows = trackPerformance({ series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf, ...m });
+  assert.strictEqual(rows.length, 1);
+  const r = rows[0];
+  assert.strictEqual(r.triggerIdx, 4, 'entry (bar 4) is the last gate to come online → trigger at bar 4');
+  assert.strictEqual(r.leanUp, true);
+  // price at bar 4 = 1.1040, at bar 9 = 1.1090 → +50 pips favourable
+  assert.ok(Math.abs(r.favPips - 50) < 1e-6, 'favourable pips: ' + r.favPips);
+  assert.ok(r.favPct > 0, 'favourable %');
+  assert.strictEqual(r.strong, 'EUR'); assert.strictEqual(r.weak, 'USD');
+});
+
+test('entry Renko never aligns → the pair is NOT tracked', () => {
+  const daily = ms.map(() => 'up'), bos = ms.map(() => ({ h1: null, h4: 'up' })), entry = ms.map(() => 'down');
+  const rows = trackPerformance({ series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf,
+    dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } });
+  assert.strictEqual(rows.length, 0, 'no entry alignment → no trigger → not shown');
+});
+
+test('H4 missing (only H1) → not tracked', () => {
+  const daily = ms.map(() => 'up'), bos = ms.map(() => ({ h1: 'up', h4: null })), entry = ms.map(() => 'up');
+  const rows = trackPerformance({ series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf,
+    dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } });
+  assert.strictEqual(rows.length, 0, 'H1-only BoS does not qualify');
+});
+
+test('a lean flip resets the episode; the trigger is found only in the CURRENT episode', () => {
+  // USD turns up and EUR turns down from bar 5 → EUR_USD flips to SHORT; the LONG episode is over.
+  const s = baseSeries();
+  for (let i = 5; i < N; i++) {
+    s.EUR.dir[i] = 'down'; s.EUR.formDir[i] = 'down'; s.USD.dir[i] = 'up'; s.USD.formDir[i] = 'up';
+    // pp also reverses with the flip so the new SHORT episode's gap (USD now green) is positive
+    s.EUR.pp[i] = +(0.5 - (i - 5) * 0.10).toFixed(4);
+    s.USD.pp[i] = +(-0.5 + (i - 5) * 0.10).toFixed(4);
+  }
+  // Make the SHORT episode gate hold from bar 6, with falling price (favourable for a short).
+  const daily = ms.map((_, i) => i >= 5 ? 'down' : 'up');
+  const bos = ms.map((_, i) => i >= 6 ? { h1: null, h4: 'down' } : { h1: null, h4: 'up' });
+  const entry = ms.map((_, i) => i >= 6 ? 'down' : 'up');
+  // price falls after the flip so the short is favourable
+  const priceFall = (pair, atMs) => { const i = ms.indexOf(atMs); return i < 0 ? null : +(1.1050 - i * 0.0010).toFixed(5); };
+  const rows = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt: priceFall, pipOf,
+    dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } });
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].leanUp, false, 'now a SHORT');
+  assert.strictEqual(rows[0].triggerIdx, 6, 'trigger is in the new SHORT episode, not the old LONG one');
+  assert.ok(rows[0].favPips > 0, 'a falling price is favourable for the short');
+});
+
+test('no active setup at the cutoff → not tracked', () => {
+  const s = baseSeries();
+  s.USD.dir[N - 1] = 'up';   // both up at the cutoff → no opposing setup
+  const m = maps({ dailyFrom: 0, bosFrom: 0, entryFrom: 0 });
+  const rows = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, ...m });
+  assert.strictEqual(rows.length, 0);
+});

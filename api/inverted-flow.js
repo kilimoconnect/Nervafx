@@ -27,10 +27,11 @@ const { getClient, cors } = require('./_db');
 const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel } = require('../research/comparison/dbload');
 const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
-const { M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
-const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision } = require('../research/flow/config');
+const { M5_MS, M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
+const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision, pairPip } = require('../research/flow/config');
 const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
-const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS } = require('../research/flow/ranking');
+const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, GAP_FLOOR_BPS } = require('../research/flow/ranking');
+const { trackPerformance } = require('../research/flow/performance');
 const { runBlocks } = require('../research/flow/blocks');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
@@ -602,7 +603,7 @@ module.exports = async function handler(req, res) {
     }
     const asOfMs = Math.min(parseMs(q.asOf, liveCutoff), Date.now());
     const mode = (q.mode === 'sim') ? 'sim' : 'close';
-    const view = (q.view === 'compare') ? 'compare' : (q.view === 'participation') ? 'participation' : (q.view === 'candles' ? 'candles' : 'single');
+    const view = (q.view === 'compare') ? 'compare' : (q.view === 'participation') ? 'participation' : (q.view === 'performance') ? 'performance' : (q.view === 'candles' ? 'candles' : 'single');
 
     // ---- Simulated reference (the A–D example) ------------------------------------------------
     if (mode === 'sim') {
@@ -740,6 +741,71 @@ module.exports = async function handler(req, res) {
         meta: { kind: 'participation', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, windowDays, gapMin: 0, unit: '15M snapshots', valueLabel: 'participation (log bps)', nPoints: pts.length },
         coverage: coverageForIndex(cd.built),
         disclaimer: 'Market participation: at each M15 snapshot, participation = the SUM of the signed gap-since-setup (log basis points) across every pair that passes the same gate as the 8-Index Compare list / alert — an active opposing-currency setup, a POSITIVE gap, a recent trend-direction DAILY BoS (a day closed beyond the previous weekday\'s high/low, last 7 EAT weekdays), AND a trend-direction intraday break-of-structure (H4, optionally with H1 — H4 required) in its setup direction. Gap = 10000·[ln(bought-index now/at setup start) − ln(sold-index now/at setup start)]. A pair failing either BoS contributes nothing. Drawn as a continuous line over time; it is 0 when no pair qualifies. Magnitude of participation breadth, NOT direction or a trade signal. Continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback; same cutoff → same values. UNVALIDATED research.',
+      });
+    }
+
+    if (view === 'performance') {
+      // Tracked-pair PERFORMANCE: every pair that has qualified for the alert (active opposing setup +
+      // recent daily BoS + H4 BoS + aligned small M5 entry Renko + positive gap) is tracked FROM its first
+      // trigger in the current lean episode UNTIL the lean (confirmed big-Renko direction) flips; the move
+      // of the pair's own price in the trade direction is reported. Calculation-based and fully reproducible
+      // at any ?asOf date. Reuses the compare engine (series, byPair, BoS, entry calibration).
+      const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
+      if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
+      const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
+      // Pairs with a CONFIRMED active opposing setup at the cutoff (the only ones that can still be tracked).
+      const activePairs = PAIRS.filter((p) => {
+        const pq = p.split('_'); const sb2 = cd.series[pq[0]], sq2 = cd.series[pq[1]];
+        if (!sb2 || !sq2 || !sb2.dir || !sq2.dir) return false;
+        const i = Math.min(sb2.dir.length, sq2.dir.length) - 1;
+        return i >= 0 && sb2.dir[i] && sq2.dir[i] && sb2.dir[i] !== sq2.dir[i];
+      });
+      // Per-bar gate maps over the timeline (daily BoS, intraday H1/H4 BoS, and the small M5 entry Renko).
+      const bosByBar = {}, dailyByBar = {}, entryByBar = {};
+      const entrySteps = await calibratedEntrySteps(sb, dayStart(cd.cutoffMs));
+      const PERF_M5_DAYS = 30;
+      const m5perf = activePairs.length ? await loadM5Parallel(sb, activePairs, { fromIso: iso(cd.cutoffMs - PERF_M5_DAYS * DAY_MS), toIso: iso(cd.cutoffMs) }, 8) : {};
+      const pseudoObs = timelineMs.map((m) => ({ ms: m }));
+      // Per-pair M15 close lookup for the pair's own price at any bar.
+      const closeByPair = {};
+      activePairs.forEach((p) => {
+        bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs);
+        dailyByBar[p] = dailyBosBars(cd.byPair[p], timelineMs, { lookback: 7, intMs: M15_MS });
+        const st = entrySteps[p];
+        if (st) {
+          let obs = closeObs(m5perf[p], M5_MS).filter((o) => o.ms <= cd.cutoffMs);
+          if (obs.length >= 2) {
+            const anchor = Math.round(obs[0].value / st) * st;
+            const r = runBlocks(obs, { anchor, step: st, precision: pairPrecision(p), intervalMs: M5_MS });
+            entryByBar[p] = (r && r.ok) ? dirSeries(pseudoObs, r.events) : null;
+          } else entryByBar[p] = null;
+        } else entryByBar[p] = null;
+        // close lookup: sorted [{ms, close}] of COMPLETED M15 candles; last ≤ target.
+        const arr = (cd.byPair[p] || []).map((c) => ({ ms: (c.openMs != null ? c.openMs : Date.parse(c.time)) + M15_MS, close: +c.close }))
+          .filter((x) => isFinite(x.ms) && isFinite(x.close)).sort((a, b) => a.ms - b.ms);
+        closeByPair[p] = arr;
+      });
+      const priceAt = (pair, atMs) => {
+        const arr = closeByPair[pair]; if (!arr || !arr.length) return null;
+        let lo = 0, hi = arr.length - 1, ans = -1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms <= atMs) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+        return ans >= 0 ? arr[ans].close : null;
+      };
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS });
+      const list = rows.map((r) => ({
+        pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
+        triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
+        favPips: Math.round(r.favPips * 10) / 10, favPct: Math.round(r.favPct * 1000) / 1000,
+        gap: Math.round(r.gap * 10) / 10, durationMs: r.durationMs,
+        entryStep: entrySteps[r.pair] || null,
+      }));
+      return res.json({
+        ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
+        asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
+        rows: list,
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger' },
+        coverage: coverageForIndex(cd.built),
+        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). Calculation-based (NOT email history) and reproducible at any ?asOf date; the trigger search spans the loaded window (entry Renko over the last ' + 30 + ' days). The small entry step is per-pair, calibrated from that pair\'s own trailing-90-day daily range (÷3). UNVALIDATED research — not an order, fill, or profitability claim; no slippage, spread or costs are modelled.',
       });
     }
 
