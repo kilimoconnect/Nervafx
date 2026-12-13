@@ -763,7 +763,10 @@ module.exports = async function handler(req, res) {
       // Per-bar gate maps over the timeline (daily BoS, intraday H1/H4 BoS, and the small M5 entry Renko).
       const bosByBar = {}, dailyByBar = {}, entryByBar = {};
       const entrySteps = await calibratedEntrySteps(sb, dayStart(cd.cutoffMs));
-      const PERF_M5_DAYS = 30;
+      // M5 lookback for the per-bar entry Renko. The big-Renko lean episodes (180-day calibrated, ~2.5
+      // bricks/day) typically last days, so 21d covers the current episode's trigger for almost all pairs
+      // while keeping this heavier-than-usual view within the serverless budget. Env-overridable.
+      const PERF_M5_DAYS = Number(process.env.NFX_PERF_M5_DAYS) || 21;
       const m5perf = activePairs.length ? await loadM5Parallel(sb, activePairs, { fromIso: iso(cd.cutoffMs - PERF_M5_DAYS * DAY_MS), toIso: iso(cd.cutoffMs) }, 8) : {};
       const pseudoObs = timelineMs.map((m) => ({ ms: m }));
       // Per-pair M15 close lookup for the pair's own price at any bar.
@@ -798,6 +801,7 @@ module.exports = async function handler(req, res) {
         favPips: Math.round(r.favPips * 10) / 10, favPct: Math.round(r.favPct * 1000) / 1000,
         gap: Math.round(r.gap * 10) / 10, durationMs: r.durationMs,
         entryStep: entrySteps[r.pair] || null,
+        h4Now: r.h4Now, h4NowAligned: r.h4NowAligned,
       }));
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
@@ -805,7 +809,7 @@ module.exports = async function handler(req, res) {
         rows: list,
         meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger' },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). Calculation-based (NOT email history) and reproducible at any ?asOf date; the trigger search spans the loaded window (entry Renko over the last ' + 30 + ' days). The small entry step is per-pair, calibrated from that pair\'s own trailing-90-day daily range (÷3). UNVALIDATED research — not an order, fill, or profitability claim; no slippage, spread or costs are modelled.',
+        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). Calculation-based (NOT email history) and reproducible at any ?asOf date; the trigger search spans the loaded window (entry Renko over the last ' + PERF_M5_DAYS + ' days). The small entry step is per-pair, calibrated from that pair\'s own trailing-90-day daily range (÷3). UNVALIDATED research — not an order, fill, or profitability claim; no slippage, spread or costs are modelled.',
       });
     }
 

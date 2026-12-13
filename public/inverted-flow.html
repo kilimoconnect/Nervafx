@@ -162,6 +162,12 @@
   .ptbl .shiftb.up{color:var(--up)}.ptbl .shiftb.dn{color:var(--dn)}
   .ptbl tr.shiftrow td{background:color-mix(in srgb,var(--yellow) 9%,transparent)}
   .ptbl tr.shiftrow td:first-child{box-shadow:inset 3px 0 0 var(--yellow)}
+  /* H4 break-of-structure at the selected time (Pair Performance) */
+  .ptbl .h4now{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px solid;vertical-align:middle;white-space:nowrap}
+  .ptbl .h4now.up{color:var(--up);border-color:rgba(22,199,132,.6);background:color-mix(in srgb,var(--up) 13%,transparent)}
+  .ptbl .h4now.dn{color:var(--dn);border-color:rgba(246,70,93,.6);background:color-mix(in srgb,var(--dn) 13%,transparent)}
+  .ptbl tr.h4row td{background:color-mix(in srgb,var(--accent,#3b82f6) 10%,transparent)}
+  .ptbl tr.h4row td:first-child{box-shadow:inset 3px 0 0 var(--accent,#3b82f6)}
   .ptbl .age{display:inline-block;margin-left:5px;font-size:9.5px;font-weight:600;color:var(--text-muted)}
   .ptbl tr.grouphd td{background:color-mix(in srgb,var(--text-muted) 10%,transparent);color:var(--text-muted);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;cursor:default;padding:8px}
   .ptbl tr.grouphd:hover td{background:color-mix(in srgb,var(--text-muted) 10%,transparent)}

@@ -101,10 +101,15 @@ function trackPerformance(opts) {
     const favPips = fav / pip;
     const favPct = (fav / entryPrice) * 100;
     const gapNow = gapBps(gs.pp, rs.pp, L0, last);
+    // H4 break-of-structure at the SELECTED time (the cutoff / last bar): its direction, and whether it
+    // still agrees with the trade direction. Used to flag pairs that currently carry an H4 BoS in-lean.
+    const bbNow = pb ? pb[last] : null;
+    const h4Now = (bbNow && bbNow.h4) ? bbNow.h4 : null;
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
       favPips, favPct, gap: gapNow, durationMs: ms[last] - triggerMs,
+      h4Now, h4NowAligned: (h4Now === L),
     });
   });
   // Best-performing first (favourable pips desc), then wider gap, then pair name (deterministic).

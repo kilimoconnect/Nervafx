@@ -37,6 +37,20 @@ test('trigger = first bar where daily + H4 + entry + form + gap all hold; perf s
   assert.ok(Math.abs(r.favPips - 50) < 1e-6, 'favourable pips: ' + r.favPips);
   assert.ok(r.favPct > 0, 'favourable %');
   assert.strictEqual(r.strong, 'EUR'); assert.strictEqual(r.weak, 'USD');
+  assert.strictEqual(r.h4Now, 'up', 'H4 BoS direction at the cutoff');
+  assert.strictEqual(r.h4NowAligned, true, 'H4 BoS at the cutoff agrees with the LONG lean');
+});
+
+test('h4NowAligned is false when the H4 BoS has lapsed by the cutoff, but the pair still shows', () => {
+  // daily + entry hold throughout; H4 BoS present only bars 3..7, then gone at the cutoff (bars 8,9).
+  const daily = ms.map(() => 'up');
+  const bos = ms.map((_, i) => (i >= 3 && i <= 7) ? { h1: null, h4: 'up' } : null);
+  const entry = ms.map((_, i) => i >= 4 ? 'up' : null);
+  const rows = trackPerformance({ series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf,
+    dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } });
+  assert.strictEqual(rows.length, 1, 'triggered at bar 4 → still tracked');
+  assert.strictEqual(rows[0].h4Now, null, 'no H4 BoS at the cutoff');
+  assert.strictEqual(rows[0].h4NowAligned, false, 'not highlighted — H4 BoS lapsed');
 });
 
 test('entry Renko never aligns → the pair is NOT tracked', () => {

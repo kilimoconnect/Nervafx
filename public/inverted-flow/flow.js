@@ -536,8 +536,8 @@
     host.appendChild(head);
     var wrap=document.createElement('div'); wrap.className='pairrank';
     if(!rows.length){ wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.</div>'; host.appendChild(wrap); return; }
-    var maxAbs=1; rows.forEach(function(r){ var a=Math.abs(r.favPips||0); if(a>maxAbs)maxAbs=a; });
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · best move first</span></h3>';
+    var maxAbs=1, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.favPips||0); if(a>maxAbs)maxAbs=a; if(r.h4NowAligned)nH4++; });
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · best move first</span></h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT)">Triggered</th>'
@@ -550,6 +550,8 @@
     rows.forEach(function(r,i){
       var disp=r.pair.replace('_','/');
       var ls=' <span class="lstag '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'LONG':'SHORT')+'</span>';
+      // H4 BoS at the selected time: highlight the row + show a pill when it agrees with the trade direction
+      var h4b=r.h4NowAligned?(' <span class="h4now '+(r.leanUp?'up':'dn')+'">H4 BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       var pos=(r.favPips||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(pos?'+':'')+Number(r.favPips||0).toFixed(1);
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
@@ -558,8 +560,8 @@
       var ep=(r.entryPrice!=null)?Number(r.entryPrice).toFixed(precOf(r.pair)):'—';
       var np=(r.nowPrice!=null)?Number(r.nowPrice).toFixed(precOf(r.pair)):'—';
       var barw=Math.max(4,Math.round(Math.abs(r.favPips||0)/maxAbs*100));
-      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+disp+ls+'</td>'
+      h+='<tr data-pair="'+r.pair+'"'+(r.h4NowAligned?' class="h4row"':'')+'><td class="num">'+(i+1)+'</td>'
+        +'<td class="pair">'+disp+ls+h4b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+'">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num">'+ep+'</td><td class="num">'+np+'</td>'
@@ -842,6 +844,7 @@
     if(S.view==='performance'){
       leg.innerHTML='<span class="k">tracked from first alert trigger → until the direction flips</span>'
         +'<span class="k">move = pair price in the trade direction since trigger (pips · %)</span>'
+        +'<span class="k"><span class="sw up"></span> highlighted = an H4 BoS in the trade direction at the selected time</span>'
         +'<span class="k">calculation-based · select date &amp; time to see the past</span>';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
     }
