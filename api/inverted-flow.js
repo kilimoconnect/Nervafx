@@ -26,13 +26,14 @@
 const { getClient, cors } = require('./_db');
 const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel } = require('../research/comparison/dbload');
 const { buildIndices } = require('../research/comparison/index-build');
-const { dayStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
+const { dayStart, monthStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M5_MS, M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision, pairPip } = require('../research/flow/config');
 const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
 const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, GAP_FLOOR_BPS } = require('../research/flow/ranking');
 const { trackPerformance } = require('../research/flow/performance');
 const { runBlocks } = require('../research/flow/blocks');
+const { runSegmented } = require('../research/flow/flowIndex');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
 const { calibrateSteps } = require('../research/flow/calibration');
@@ -344,6 +345,109 @@ async function calibratedEntrySteps(sb, calBaseMs) {
 // the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
 function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
 
+// ── PERSISTED continuous index reader (sql/037) ──────────────────────────────────────────────────
+// Rebuild the per-currency strength bundle (steps/series/panels/ranking/formingDirs/speedByCcy) from the
+// append-only store instead of the rolling live index, so every as-of reads the SAME immutable bricks
+// (fully reproducible; Compare == Performance). It loads the stored pp over a FIXED lookback from the
+// cutoff (+ a lead-in), resumes the Renko from the last stored brick before the lead-in, and RE-RUNS the
+// SAME engine (runSegmented) so the window bricks are reproduced exactly and all downstream code
+// (rankedSetups, currencySpeed, directionShift, trackPerformance) works unchanged. Returns { ok:false }
+// — so computeCompareData falls back to the proven live path — when the store is empty, stale (the cron
+// has not caught up to the cutoff), or a ?step flat override is in force (which the store cannot honour).
+const STORE_LOOKBACK_DAYS = 90;   // window exposed to the setup/episode walk (fixed → as-of independent)
+const STORE_LEADIN_DAYS = 20;     // extra history before the window so the resumed bricks are exact in-window
+async function loadStoreBars(sb, fromMs, toMs) {
+  const rows = [];
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('flow_index_bars').select('ms,pp').gte('ms', fromMs).lte('ms', toMs).order('ms', { ascending: true }).range(off, off + 999);
+    if (error) throw new Error('flow_index_bars: ' + error.message);
+    if (!data || !data.length) break;
+    for (const r of data) rows.push({ ms: Number(r.ms), pp: r.pp });
+    if (data.length < 1000) break;
+  }
+  return rows;
+}
+async function loadStoreBricksWindow(sb, fromMs, toMs) {
+  const rows = [];
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('flow_index_bricks').select('currency,confirm_ms,step_pp').gte('confirm_ms', fromMs).lte('confirm_ms', toMs).order('confirm_ms', { ascending: true }).range(off, off + 999);
+    if (error) throw new Error('flow_index_bricks: ' + error.message);
+    if (!data || !data.length) break;
+    for (const r of data) rows.push({ currency: r.currency, confirm_ms: Number(r.confirm_ms), step_pp: +r.step_pp });
+    if (data.length < 1000) break;
+  }
+  return rows;
+}
+async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
+  // cursor freshness: the store must reach (≈) the cutoff, else the lean at the cutoff would be stale.
+  const { data: cur, error: ce } = await sb.from('flow_index_cursor').select('last_ms,state').eq('id', 1).limit(1);
+  if (ce) throw new Error('flow_index_cursor: ' + ce.message);
+  const lastStored = (cur && cur[0] && cur[0].last_ms != null) ? Number(cur[0].last_ms) : null;
+  const state = (cur && cur[0]) ? cur[0].state : null;
+  if (lastStored == null || lastStored < cutoffMs - 2 * M15_MS) return { ok: false, reason: 'store empty or behind cutoff' };
+
+  const windowFrom = cutoffMs - STORE_LOOKBACK_DAYS * DAY_MS;
+  const leadFrom = windowFrom - STORE_LEADIN_DAYS * DAY_MS;
+  const bars = await loadStoreBars(sb, leadFrom, cutoffMs);
+  if (bars.length < 2) return { ok: false, reason: 'insufficient stored bars' };
+
+  // step table per currency = the step_pp stamped on stored bricks, keyed by EAT month epoch (forward-only,
+  // so a month with no brick inherits the latest earlier known step; final fallback = the cursor's current
+  // step, else the default). This reproduces exactly the steps the writer used.
+  const wBricks = await loadStoreBricksWindow(sb, leadFrom, cutoffMs);
+  const epochStep = {}; CURRENCIES.forEach((c) => { epochStep[c] = new Map(); });
+  wBricks.forEach((b) => { if (epochStep[b.currency]) epochStep[b.currency].set(monthStart(b.confirm_ms), b.step_pp); });
+  const epochKeys = {}; CURRENCIES.forEach((c) => { epochKeys[c] = Array.from(epochStep[c].keys()).sort((a, z) => a - z); });
+  const curStepOf = (c) => (state && state.renko && state.renko[c] && state.renko[c].step) || DEFAULT_INDEX_STEP_PP;
+  const stepFor = (c, ms) => {
+    const e = monthStart(ms), keys = epochKeys[c] || [];
+    let pick = null; for (let i = 0; i < keys.length; i++) { if (keys[i] <= e) pick = keys[i]; else break; }
+    if (pick != null) return epochStep[c].get(pick);
+    return keys.length ? epochStep[c].get(keys[0]) : curStepOf(c);
+  };
+
+  // resume each currency from its last stored brick before the lead-in (a brick confirm is an exact engine
+  // boundary: pending empty, Cu at the close). Bricks within the window are then reproduced exactly.
+  const bundle = { ok: true, steps: {}, series: {}, panels: [], ranking: [], formingDirs: {}, speedByCcy: {}, baselineMs: bars[0].ms, source: 'store', calibration: { ok: true, params: { source: 'store', lookbackDays: STORE_LOOKBACK_DAYS }, meta: {}, calBaseMs: null } };
+  const so = speedOpts || {};
+  for (const c of CURRENCIES) {
+    const { data: rb } = await sb.from('flow_index_bricks').select('close_pp,step_pp,dir,confirm_ms').eq('currency', c).lt('confirm_ms', leadFrom).order('confirm_ms', { ascending: false }).limit(1);
+    const prior = rb && rb[0] ? rb[0] : null;
+    const seed = prior ? { anchor: +prior.close_pp, step: +prior.step_pp, resume: { Cu: 0, dir: prior.dir, startValue: +prior.close_pp, startMs: Number(prior.confirm_ms), eventSeq: 0, prevMs: Number(prior.confirm_ms), pending: [] } } : null;
+
+    const obs = [];
+    for (const b of bars) { const v = b.pp ? Number(b.pp[c]) : NaN; if (isFinite(v)) obs.push({ value: v, ms: b.ms }); }
+    if (obs.length < 2) { bundle.panels.push({ currency: c, available: false, reason: 'insufficient stored pp', lastPp: null, lastIndexValue: null, finalDir: null, lastConfirmMs: null, bosDir: null, flow: null, step: stepFor(c, cutoffMs) }); continue; }
+
+    const r = runSegmented(obs, stepFor, seed, c, 3);
+    const seedDir = seed ? seed.resume.dir : null;
+    const dir = dirSeries(obs, r.events, seedDir);
+    const formDir = dir.slice();                           // forming follows the confirmed direction
+    const base0 = obs[0].value;                            // rebase pp to the window start (display only; gap invariant)
+    bundle.series[c] = { ms: obs.map((o) => o.ms), pp: obs.map((o) => +(o.value - base0).toFixed(6)), dir, formDir };
+
+    const step = r.step || stepFor(c, cutoffMs);
+    const flow = { events: r.events, blocks: r.blocks, forming: r.forming, step, finalDir: r.finalDir };
+    const bosDir = bosDirIndexH1(obs, cutoffMs);
+    const extBps = trendExtensionBps(obs, cutoffMs, r.finalDir);
+    const sp = currencySpeed(flow, { step, cutoffMs, closureGapMs: so.closureGapMs, baselineN: so.baselineN, minPrior: so.minPrior });
+    bundle.speedByCcy[c] = sp;
+    const lastRaw = obs[obs.length - 1].value;
+    bundle.panels.push({
+      currency: c, available: true, reason: null, step,
+      lastPp: +(lastRaw - base0).toFixed(6), lastIndexValue: 100 + lastRaw,
+      finalDir: r.finalDir, lastConfirmMs: r.events.length ? r.events[r.events.length - 1].ms : null,
+      bosDir: bosDir || null,
+      improving: extBps != null && extBps >= IMPROVE_ALERT_MIN_BPS, strengthDelta: extBps != null ? Math.round(extBps * 10) / 10 : null,
+      speed: speedView(sp), flow,
+    });
+    bundle.steps[c] = step;
+    bundle.formingDirs[c] = formDir.length ? formDir[formDir.length - 1] : null;
+  }
+  bundle.ranking = bundle.panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
+  return bundle;
+}
+
 // Start of the EAT MONTH (the 1st at 00:00 EAT) containing `ms`. Anchoring the lookback window's start
 // to a monthly boundary keeps the index pp baseline — hence every Renko brick level and the derived
 // trigger times — IDENTICAL for every as-of whose (as-of − lookback) falls in the same calendar month,
@@ -406,8 +510,10 @@ async function computeCompareData(sb, q, asOfMs) {
   const built = buildIndices(by, { baseMs: M15_MS });
   if (!built.ok) return { available: false, reason: built.reason };
   const cutoffMs = Math.min(asOfMs, built.lastMs);
-  // Fixed grid reference = the first synchronized observation of the window (pp 0 there, Renko anchor 0).
-  const baselineMs = built.firstMs;
+  // Fixed grid reference. Live path: the first synchronized observation of the window (pp 0, anchor 0).
+  // Store path: reassigned to the stored window start below. (Display reference only; the gap is baseline-
+  // invariant and the store's bricks are inception-anchored.)
+  let baselineMs = built.firstMs;
   const H1_MS = 3600000, M5_MS = 300000;
   // current candlestick structure per pair from recent M5 closes up to the cutoff (EMA20 vs EMA50)
   const m5by = await loadM5Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 2 * DAY_MS), toIso: iso(cutoffMs) }, 8);
@@ -432,11 +538,6 @@ async function computeCompareData(sb, q, asOfMs) {
     const h4Bos = bosDirH1Prior2(doneBy(h4by[p], H4_MS));
     if (h1Bos || h4Bos) bos[p] = { h1: h1Bos || null, h4: h4Bos || null };
   });
-  // Dynamic per-currency step: calibrated once per EAT day from each currency's trailing volatility.
-  // An optional ?step flat override replaces all of them (for experimentation / the UI step box).
-  const cal = await calibratedIndexSteps(sb, dayStart(cutoffMs));
-  const override = stepOverrideOf(q);
-  const steps = {}; CURRENCIES.forEach((c) => { steps[c] = override != null ? override : Math.round((cal.steps[c] || DEFAULT_INDEX_STEP_PP) * 1e6) / 1e6; });
   // Confirmation-SPEED overlay config (research only, UNVALIDATED). Duration between confirmations is
   // RAW elapsed clock time — there is no trading calendar — so an inter-confirmation gap wider than
   // SPEED_CLOSURE_GAP_MS marks a closed-market / missing-data span: such events are FLAGGED and excluded
@@ -445,60 +546,77 @@ async function computeCompareData(sb, q, asOfMs) {
   const SPEED_CLOSURE_GAP_MS = 1.5 * M15_MS;   // > ~22.5 min between M15 snapshots = a gap, not a bar
   const speedBaselineN = Math.max(3, Math.min(50, parseInt(q && q.speedN, 10) || 10));
   const speedMinPrior = Math.max(1, Math.min(speedBaselineN, parseInt(q && q.speedMinPrior, 10) || 5));
-  const speedByCcy = {};
-  // One continuous Renko per currency; keep each currency's aligned pp + confirmed-direction series
-  // (all share the same synchronized timeline) so the setup/gap ranking can walk them together.
-  const series = {};
-  const panels = CURRENCIES.map((ccy) => {
-    const io = indexObs(built, ccy, baselineMs, cutoffMs);
-    if (!io.ok || io.observations.length < 2) {
-      return { currency: ccy, available: false, reason: io.ok ? 'insufficient basket snapshots' : io.reason, lastPp: null, lastIndexValue: null, finalDir: null, lastConfirmMs: null, bosDir: null, flow: null, step: steps[ccy] };
-    }
-    const r = runBlocks(io.observations, { anchor: 0, step: steps[ccy], precision: 3 });
-    r.baselineValue = io.baselineValue;
-    r.lastIndexValue = io.observations[io.observations.length - 1].raw;
-    r.lastPp = io.observations[io.observations.length - 1].value;
-    r.bosDir = bosDirIndexH1(io.observations, cutoffMs);
-    // 1h trend extension (log bps) → "↑ extending" badge when the currency gained ≥ the pair improvement
-    // threshold in its confirmed direction over the last hour.
-    const extBps = trendExtensionBps(io.observations, cutoffMs, r.finalDir);
-    const improving = extBps != null && extBps >= IMPROVE_ALERT_MIN_BPS;
-    // Confirmation-speed summary for this currency (latest event + effective/relative speed vs its own
-    // same-type history). Feeds the 8 cards and the colour+speed pair ranking.
-    const sp = currencySpeed(r, { step: steps[ccy], cutoffMs, closureGapMs: SPEED_CLOSURE_GAP_MS, baselineN: speedBaselineN, minPrior: speedMinPrior });
-    speedByCcy[ccy] = sp;
-    const dir = dirSeries(io.observations, r.events);
-    // FORMING direction follows the CONFIRMED Renko direction. A pullback that has not reached the
-    // 2-step reversal does NOT flip it — the forming brick stays the trend colour until a real reversal
-    // confirms (which is itself a new confirmed brick). So a sub-reversal wobble no longer drops a setup
-    // from the 8-Index Compare list, the participation gate, or the email alert.
-    const formDir = dir.slice();
-    series[ccy] = {
-      ms: io.observations.map((o) => o.ms),
-      pp: io.observations.map((o) => o.value),
-      dir, formDir,
-    };
-    return {
-      currency: ccy, available: true, reason: null, step: steps[ccy],
-      lastPp: r.lastPp, lastIndexValue: r.lastIndexValue,
-      finalDir: r.finalDir, lastConfirmMs: r.events.length ? r.events[r.events.length - 1].ms : null,
-      bosDir: r.bosDir || null,
-      improving, strengthDelta: extBps != null ? Math.round(extBps * 10) / 10 : null,
-      speed: speedView(sp),
-      flow: r,
-    };
-  });
-  // currency cards ranked by index value at the cutoff (partial moves count).
-  const ranking = panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
-  // Each currency's CURRENT forming direction = the last bar of its per-bar forming series, which now
-  // follows the CONFIRMED Renko direction (a sub-reversal pullback does not flip it). So a setup stays
-  // qualified while the two currencies' confirmed bricks oppose, until one currency's brick actually
-  // reverses (a new confirmed brick) — no longer dropped on an intra-brick wobble.
-  const formingDirs = {};
-  CURRENCIES.forEach((ccy) => {
-    const s = series[ccy];
-    formingDirs[ccy] = (s && s.formDir && s.formDir.length) ? s.formDir[s.formDir.length - 1] : null;
-  });
+  const override = stepOverrideOf(q);
+  // Per-currency strength bundle: steps + aligned pp/direction series + 8 cards + speed. Prefer the
+  // PERSISTED continuous store (sql/037) — inception-anchored, immutable bricks → the same as-of always
+  // reads the same bricks and trigger times, and Compare == Performance. Fall back to the live rolling
+  // rebuild when the store is empty/behind, a ?step override is in force, or ?src=live is requested.
+  let steps, series, panels, ranking, formingDirs, speedByCcy, calibration, indexSource;
+  const bundle = (override == null && (q && q.src) !== 'live')
+    ? await indexBundleFromStore(sb, cutoffMs, { closureGapMs: SPEED_CLOSURE_GAP_MS, baselineN: speedBaselineN, minPrior: speedMinPrior }).catch((e) => { console.error('[FLOW] store read failed, using live:', (e && e.message) || e); return null; })
+    : null;
+  if (bundle && bundle.ok) {
+    steps = bundle.steps; series = bundle.series; panels = bundle.panels;
+    ranking = bundle.ranking; formingDirs = bundle.formingDirs; speedByCcy = bundle.speedByCcy;
+    baselineMs = bundle.baselineMs; calibration = bundle.calibration; indexSource = 'store';
+  } else {
+    indexSource = 'live';
+    // Dynamic per-currency step: calibrated once per EAT day from each currency's trailing volatility.
+    const cal = await calibratedIndexSteps(sb, dayStart(cutoffMs));
+    calibration = { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs };
+    steps = {}; CURRENCIES.forEach((c) => { steps[c] = override != null ? override : Math.round((cal.steps[c] || DEFAULT_INDEX_STEP_PP) * 1e6) / 1e6; });
+    speedByCcy = {};
+    // One continuous Renko per currency; keep each currency's aligned pp + confirmed-direction series
+    // (all share the same synchronized timeline) so the setup/gap ranking can walk them together.
+    series = {};
+    panels = CURRENCIES.map((ccy) => {
+      const io = indexObs(built, ccy, baselineMs, cutoffMs);
+      if (!io.ok || io.observations.length < 2) {
+        return { currency: ccy, available: false, reason: io.ok ? 'insufficient basket snapshots' : io.reason, lastPp: null, lastIndexValue: null, finalDir: null, lastConfirmMs: null, bosDir: null, flow: null, step: steps[ccy] };
+      }
+      const r = runBlocks(io.observations, { anchor: 0, step: steps[ccy], precision: 3 });
+      r.baselineValue = io.baselineValue;
+      r.lastIndexValue = io.observations[io.observations.length - 1].raw;
+      r.lastPp = io.observations[io.observations.length - 1].value;
+      r.bosDir = bosDirIndexH1(io.observations, cutoffMs);
+      // 1h trend extension (log bps) → "↑ extending" badge when the currency gained ≥ the pair improvement
+      // threshold in its confirmed direction over the last hour.
+      const extBps = trendExtensionBps(io.observations, cutoffMs, r.finalDir);
+      const improving = extBps != null && extBps >= IMPROVE_ALERT_MIN_BPS;
+      // Confirmation-speed summary for this currency (latest event + effective/relative speed vs its own
+      // same-type history). Feeds the 8 cards and the colour+speed pair ranking.
+      const sp = currencySpeed(r, { step: steps[ccy], cutoffMs, closureGapMs: SPEED_CLOSURE_GAP_MS, baselineN: speedBaselineN, minPrior: speedMinPrior });
+      speedByCcy[ccy] = sp;
+      const dir = dirSeries(io.observations, r.events);
+      // FORMING direction follows the CONFIRMED Renko direction. A pullback that has not reached the
+      // 2-step reversal does NOT flip it — the forming brick stays the trend colour until a real reversal
+      // confirms (which is itself a new confirmed brick). So a sub-reversal wobble no longer drops a setup
+      // from the 8-Index Compare list, the participation gate, or the email alert.
+      const formDir = dir.slice();
+      series[ccy] = {
+        ms: io.observations.map((o) => o.ms),
+        pp: io.observations.map((o) => o.value),
+        dir, formDir,
+      };
+      return {
+        currency: ccy, available: true, reason: null, step: steps[ccy],
+        lastPp: r.lastPp, lastIndexValue: r.lastIndexValue,
+        finalDir: r.finalDir, lastConfirmMs: r.events.length ? r.events[r.events.length - 1].ms : null,
+        bosDir: r.bosDir || null,
+        improving, strengthDelta: extBps != null ? Math.round(extBps * 10) / 10 : null,
+        speed: speedView(sp),
+        flow: r,
+      };
+    });
+    // currency cards ranked by index value at the cutoff (partial moves count).
+    ranking = panels.filter((p) => p.available).sort((a, b) => b.lastPp - a.lastPp).map((p, i) => ({ currency: p.currency, rank: i + 1, lastPp: p.lastPp }));
+    // Each currency's CURRENT forming direction = the last bar of its per-bar forming series.
+    formingDirs = {};
+    CURRENCIES.forEach((ccy) => {
+      const s = series[ccy];
+      formingDirs[ccy] = (s && s.formDir && s.formDir.length) ? s.formDir[s.formDir.length - 1] : null;
+    });
+  }
   // pairs ranked by the signed gap since each active opposing-currency setup began. Two sets:
   //   pairRows       — the raw opposing-currency setups. Used by the Participation breadth metric.
   //   pairRowsGated  — the 8-Index Compare list and the alert set. With forming = confirmed direction
@@ -597,7 +715,7 @@ async function computeCompareData(sb, q, asOfMs) {
     directionShifts.push({ currency: p.currency, dir: sh.dir, lastPp: pp, step: p.step, lastConfirmMs: p.lastConfirmMs || null });
   });
   directionShifts.sort((a, b) => (a.dir === b.dir ? (Math.abs(b.lastPp || 0) - Math.abs(a.lastPp || 0)) : (a.dir === 'up' ? -1 : 1)));
-  return { available: true, directionShifts, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, calibration: { ok: cal.ok, params: cal.params, meta: cal.meta, calBaseMs: cal.calBaseMs }, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
+  return { available: true, directionShifts, built, byPair: by, h1ByPair: h1by, h4ByPair: h4by, baselineMs, cutoffMs, sinceMs: built.firstMs, daily: false, steps, stepOverride: override, indexSource, calibration, structures, bos, formingDirs, panels, ranking, pairRows, pairRowsGated, pairSpeed, speedByCcy, speedParams: { baselineN: speedBaselineN, minPrior: speedMinPrior, closureGapMs: SPEED_CLOSURE_GAP_MS, durationConvention: 'elapsed-clock' }, series };
 }
 
 module.exports = async function handler(req, res) {
@@ -815,7 +933,13 @@ module.exports = async function handler(req, res) {
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms <= atMs) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
         return ans >= 0 ? arr[ans].close : null;
       };
-      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000 });
+      // HOLD-THROUGH-BRIEF-DIPS: a brief, immediately-reversed counter-brick in one currency index (e.g.
+      // CHF/JPY's single-day JPY counter-brick) must not restart the lean episode / trigger clock; only a
+      // SUSTAINED flip held beyond the tolerance ends it. Default = 1 trading day (bridges a one-day wobble,
+      // never a multi-day genuine reversal). ?flipTolHours overrides (0 = strict/original; capped 72h).
+      const flipTolRaw = parseFloat(q.flipTolHours);
+      const flipToleranceMs = isFinite(flipTolRaw) ? Math.max(0, Math.min(72, flipTolRaw)) * 3600000 : DAY_MS;
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs });
       const list = rows.map((r) => ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,

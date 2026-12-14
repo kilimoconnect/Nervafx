@@ -61,11 +61,14 @@ const IMPROVE_ALERT_MIN_BPS = 15;           // gap must widen ≥ this many log 
 // Build a per-observation CONFIRMED-direction array aligned to `observations` from the Renko `events`.
 // dir[i] = direction of the last brick confirmed at or before observations[i].ms ('up'|'down'|null).
 // A confirming observation carries its own new direction from that index onward (no look-ahead).
-function dirSeries(observations, events) {
+// `dir0` (optional) seeds the direction carried BEFORE the first event — used when `events` are only
+// the NEW bricks of a resumed/windowed run, so the lead-in bars inherit the prior confirmed direction
+// instead of reading null. Omitted = null (the original behaviour).
+function dirSeries(observations, events, dir0) {
   const n = (observations || []).length;
   const dir = new Array(n).fill(null);
   const ev = events || [];
-  let ei = 0, cur = null;
+  let ei = 0, cur = dir0 || null;
   for (let i = 0; i < n; i++) {
     const t = observations[i].ms;
     while (ei < ev.length && ev[ei].ms <= t) {

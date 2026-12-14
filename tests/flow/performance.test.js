@@ -116,6 +116,36 @@ test('a lean flip resets the episode; the trigger is found only in the CURRENT e
   assert.ok(rows[0].favPips > 0, 'a falling price is favourable for the short');
 });
 
+test('hold-through-brief-dips: a lapse within tolerance keeps the episode; strict resets it', () => {
+  // EUR_USD LONG from bar 0, but the opposition lapses (USD neutral/up) at bars 4–5 (30 min) then resumes.
+  const s = baseSeries(); s.USD.dir[4] = 'up'; s.USD.dir[5] = 'up';
+  const daily = ms.map(() => 'up'), bos = ms.map(() => ({ h1: null, h4: 'up' })), entry = ms.map(() => 'up');
+  const m = { dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } };
+
+  const strict = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, ...m });   // flipTol 0
+  assert.strictEqual(strict.length, 1);
+  assert.strictEqual(strict[0].triggerIdx, 7, 'strict: the lapse ends the episode; it restarts at bar 6, trigger at 7');
+
+  const bridged = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, flipToleranceMs: 3600000, ...m });
+  assert.strictEqual(bridged.length, 1);
+  assert.strictEqual(bridged[0].triggerIdx, 1, 'bridged: the 30-min lapse is held through; episode runs from bar 0, trigger at 1');
+  assert.strictEqual(bridged[0].leanUp, true);
+});
+
+test('hold-through-brief-dips: a lapse LONGER than tolerance is NOT bridged (sustained break resets)', () => {
+  // opposition lapses at bars 4–7 (60 min) then resumes at 8–9.
+  const s = baseSeries(); [4, 5, 6, 7].forEach((i) => { s.USD.dir[i] = 'up'; });
+  const daily = ms.map(() => 'up'), bos = ms.map(() => ({ h1: null, h4: 'up' })), entry = ms.map(() => 'up');
+  const m = { dailyByBar: { EUR_USD: daily }, bosByBar: { EUR_USD: bos }, entryByBar: { EUR_USD: entry } };
+
+  const tooShort = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, flipToleranceMs: 2700000, ...m }); // 45 min < 60 min lapse
+  assert.strictEqual(tooShort.length, 1);
+  assert.strictEqual(tooShort[0].triggerIdx, 9, '45-min tolerance cannot bridge a 60-min break → episode restarts at 8, trigger at 9');
+
+  const long = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, flipToleranceMs: 2 * 3600000, ...m }); // 2h > 60 min
+  assert.strictEqual(long[0].triggerIdx, 1, '2h tolerance bridges the 60-min break → episode from bar 0');
+});
+
 test('no active setup at the cutoff → not tracked', () => {
   const s = baseSeries();
   s.USD.dir[N - 1] = 'up';   // both up at the cutoff → no opposing setup

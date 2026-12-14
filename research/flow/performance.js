@@ -57,6 +57,11 @@ function businessDurationMs(fromMs, toMs, tz) {
  *   priceAt     function(pair, ms) -> close price at/just before ms, or null
  *   pipOf       function(pair) -> pip size
  *   gapFloor    minimum gap (log bps) for the trigger (defaults to GAP_FLOOR_BPS)
+ *   flipToleranceMs  HOLD-THROUGH-BRIEF-DIPS: the opposition may lapse (go neutral, or briefly flip)
+ *                    for up to this much TRADING time (weekends excluded) without ending the lean
+ *                    episode — only a SUSTAINED break resets it. 0 (default) = strict (any lapse ends
+ *                    the episode, the original behaviour). A single counter-brick that re-reverses is
+ *                    bridged; a multi-day index reversal still correctly starts a new episode.
  * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
  *   favPips, favPct, gap, durationMs }], best-performing first.
  */
@@ -72,6 +77,7 @@ function trackPerformance(opts) {
   const gapFloor = (opts.gapFloor != null) ? opts.gapFloor : GAP_FLOOR_BPS;
   const tz = opts.tzOffsetMs || 0;   // local tz (EAT) for the weekend-excluded duration
   const minDurationMs = opts.minDurationMs || 0;   // hide setups younger than this (weekend-excluded)
+  const flipTolMs = opts.flipToleranceMs || 0;     // hold through brief opposition lapses (trading time)
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -86,14 +92,21 @@ function trackPerformance(opts) {
     if (!sb || !sq || !sb.dir || !sq.dir) return;
     const n = Math.min(sb.dir.length, sq.dir.length, N);
     if (n < 2) return;
-    // Current lean episode (same walk as rankedSetups): lean/startIdx end on the final contiguous run.
-    let lean = null, startIdx = -1;
+    // Current lean episode. Base walk = rankedSetups' contiguous opposing run, PLUS hold-through-brief-
+    // dips hysteresis: the opposition may lapse (neutral or a brief counter-flip) for up to flipTolMs of
+    // trading time without ending the episode; only a sustained break resets it. flipTolMs=0 reproduces
+    // the strict walk exactly (any lapse between two trading bars has >0 business time → not bridged).
+    let lean = null, startIdx = -1, lastLeanIdx = -1;
     for (let i = 0; i < n; i++) {
       const db = sb.dir[i], dq = sq.dir[i];
       const opposite = !!db && !!dq && db !== dq;
-      if (!opposite) { lean = null; startIdx = -1; continue; }
-      const cur = (db === 'up') ? 'up' : 'down';
-      if (lean !== cur) { lean = cur; startIdx = i; }
+      const cur = opposite ? ((db === 'up') ? 'up' : 'down') : null;
+      if (cur && cur === lean) { lastLeanIdx = i; continue; }          // continuing the current lean
+      if (lean != null && lastLeanIdx >= 0 && businessDurationMs(ms[lastLeanIdx], ms[i], tz) <= flipTolMs) {
+        continue;   // brief lapse within tolerance — bridge it, keep lean/startIdx
+      }
+      if (cur) { lean = cur; startIdx = i; lastLeanIdx = i; }          // genuine new episode
+      else { lean = null; startIdx = -1; lastLeanIdx = -1; }           // sustained break → no setup
     }
     if (lean == null || startIdx < 0) return;   // no active setup at the cutoff → not tracked
     const L = lean, L0 = startIdx, baseUp = (L === 'up');

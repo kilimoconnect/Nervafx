@@ -24,6 +24,58 @@
 const { CURRENCIES, PAIRS, legsFor, M15_MS, BASE_VALUE } = require('../comparison/config');
 const { runBlocks } = require('./blocks');
 
+/**
+ * Run the Renko engine over a pp observation stream [{value, ms}], segmenting at forward-only step
+ * changes (`stepFor(ccy, ms)`), resuming from an optional `seed` tail state. Reproduces the continuous
+ * bricks exactly — used by BOTH the writer (append new bars) and the reader (re-derive the window from
+ * the persisted pp + the resume brick). Each emitted block is tagged `.stepPp` (its segment's step).
+ *   seed: null (fresh — obs[0] is the inception/anchor seed) OR { anchor, step, resume } where resume is
+ *         a blocks.js tail state (see runBlocks opts.resume); use it to continue a stored series.
+ * Returns { ok, events, blocks, forming, finalDir, finalUnit, anchor, step, state }.
+ */
+function runSegmented(obs, stepFor, seed, ccy, precision) {
+  precision = precision == null ? 3 : precision;
+  if (!obs || !obs.length) return { ok: false, reason: 'no observations' };
+  let anchor = seed ? seed.anchor : null;
+  let stepCur = seed ? seed.step : null;
+  let resume = seed ? seed.resume : null;
+  const events = [], blocks = [];
+  let forming = null, finalDir = resume ? resume.dir : null, finalUnit = 0;
+  let i = 0;
+  while (i < obs.length) {
+    const stepSeg = stepFor(ccy, obs[i].ms);
+    let j = i; while (j < obs.length && stepFor(ccy, obs[j].ms) === stepSeg) j++;
+    const segObs = obs.slice(i, j);
+    let runOpts;
+    if (anchor == null && resume == null) {
+      anchor = segObs[0].value; stepCur = stepSeg;
+      runOpts = { anchor, step: stepSeg, precision };
+    } else {
+      if (stepCur !== stepSeg) {
+        const lastCloseVal = anchor + ((resume && resume.Cu) || 0) * stepCur;
+        resume = {
+          Cu: 0, dir: resume ? resume.dir : null,
+          startValue: resume ? resume.startValue : lastCloseVal,
+          startMs: resume ? resume.startMs : segObs[0].ms,
+          eventSeq: resume ? resume.eventSeq : 0,
+          prevMs: resume ? resume.prevMs : segObs[0].ms,
+          pending: resume ? resume.pending : [],
+        };
+        anchor = lastCloseVal; stepCur = stepSeg;
+      }
+      runOpts = { anchor, step: stepSeg, precision, resume };
+    }
+    const r = runBlocks(segObs, runOpts);
+    if (r && r.ok) {
+      for (const e of r.events) events.push(e);
+      for (const b of r.blocks) { b.stepPp = stepSeg; blocks.push(b); }
+      forming = r.forming; resume = r.state; finalDir = r.finalDir; finalUnit = r.finalUnit;
+    }
+    i = j;
+  }
+  return { ok: true, events, blocks, forming, finalDir, finalUnit, anchor, step: stepCur, state: resume };
+}
+
 /** Synchronized timeline from M15 pair candles: ordered [ms, {pair:close}] where ALL 28 pairs are
  *  present (so the basket composition never silently changes). ms = candle close time. */
 function syncTimeline(candlesByPair) {
@@ -108,55 +160,21 @@ function advanceIndex(opts) {
     let seq = rp ? (rp.seq || 0) : 0;
     if (!obs.length) { nextRenko[c] = rp; continue; }
 
-    let anchor = rp ? rp.anchor : null;          // null => fresh seed on the first segment
-    let stepCur = rp ? rp.step : null;
-    let resume = rp ? rp.resumeState : null;
-
-    let i = 0;
-    while (i < obs.length) {
-      const stepSeg = stepFor(c, obs[i].ms);
-      let j = i; while (j < obs.length && stepFor(c, obs[j].ms) === stepSeg) j++;
-      const segObs = obs.slice(i, j);
-
-      let runOpts;
-      if (anchor == null && resume == null) {
-        // very first segment ever for this currency: segObs[0] is the inception pp=0 seed.
-        anchor = segObs[0].value; stepCur = stepSeg;
-        runOpts = { anchor, step: stepSeg, precision };
-      } else {
-        if (stepCur !== stepSeg) {
-          // forward-only step change: re-anchor at the last confirmed close value; carry the pending
-          // trace + direction so no past brick is recomputed.
-          const lastCloseVal = anchor + ((resume && resume.Cu) || 0) * stepCur;
-          resume = {
-            Cu: 0,
-            dir: resume ? resume.dir : null,
-            startValue: resume ? resume.startValue : lastCloseVal,
-            startMs: resume ? resume.startMs : segObs[0].ms,
-            eventSeq: resume ? resume.eventSeq : 0,
-            prevMs: resume ? resume.prevMs : segObs[0].ms,
-            pending: resume ? resume.pending : [],
-          };
-          anchor = lastCloseVal; stepCur = stepSeg;
-        }
-        runOpts = { anchor, step: stepSeg, precision, resume };
+    const seed = rp ? { anchor: rp.anchor, step: rp.step, resume: rp.resumeState } : null;
+    const r = runSegmented(obs, stepFor, seed, c, precision);
+    if (r && r.ok) {
+      for (const b of r.blocks) {
+        bricks.push({
+          currency: c, seq: seq++, dir: b.dir, kind: b.kind,
+          open_pp: b.theoreticalOpen, close_pp: b.theoreticalClose,
+          start_ms: b.startMs, confirm_ms: b.confirmMs, activity: b.activity,
+          step_pp: b.stepPp, flags: b.flags || null,
+        });
       }
-
-      const r = runBlocks(segObs, runOpts);
-      if (r && r.ok) {
-        for (const b of r.blocks) {
-          bricks.push({
-            currency: c, seq: seq++, dir: b.dir, kind: b.kind,
-            open_pp: b.theoreticalOpen, close_pp: b.theoreticalClose,
-            start_ms: b.startMs, confirm_ms: b.confirmMs, activity: b.activity,
-            step_pp: stepSeg, flags: b.flags || null,
-          });
-        }
-        resume = r.state;
-      }
-      i = j;
+      nextRenko[c] = { anchor: r.anchor, step: r.step, resumeState: r.state, seq };
+    } else {
+      nextRenko[c] = rp;
     }
-    nextRenko[c] = { anchor, step: stepCur, resumeState: resume, seq };
   }
 
   const newLastMs = bars.length ? bars[bars.length - 1].ms : prevLastMs;
@@ -164,4 +182,4 @@ function advanceIndex(opts) {
   return { ok: true, bars, bricks, nextState, lastMs: newLastMs, nBars: bars.length };
 }
 
-module.exports = { advanceIndex, syncTimeline };
+module.exports = { advanceIndex, syncTimeline, runSegmented };
