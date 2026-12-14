@@ -1,7 +1,22 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { trackPerformance } = require('../../research/flow/performance');
+const { trackPerformance, businessDurationMs } = require('../../research/flow/performance');
+
+const DAY = 86400000;
+test('businessDurationMs excludes Saturday and Sunday', () => {
+  // Fri 2026-12-04 12:00Z → Mon 2026-12-07 12:00Z = 3 calendar days, but Sat+Sun are skipped.
+  const fri = Date.parse('2026-12-04T12:00:00Z'), mon = Date.parse('2026-12-07T12:00:00Z');
+  assert.strictEqual(businessDurationMs(fri, mon, 0), DAY, 'Fri noon → Mon noon = 1 weekday-day');
+  // A span wholly inside the weekend is zero.
+  const sat = Date.parse('2026-12-05T00:00:00Z'), sun = Date.parse('2026-12-06T23:00:00Z');
+  assert.strictEqual(businessDurationMs(sat, sun, 0), 0, 'Sat→Sun = 0');
+  // A weekday-only span is unchanged.
+  const tueA = Date.parse('2026-12-01T09:00:00Z'), tueB = Date.parse('2026-12-01T17:00:00Z');
+  assert.strictEqual(businessDurationMs(tueA, tueB, 0), 8 * 3600000, 'Tue 8h unchanged');
+  // tz shift: the weekend boundary follows the offset (EAT +3h).
+  assert.ok(businessDurationMs(fri, mon, 3 * 3600000) === DAY, 'EAT offset still 1 weekday-day across this span');
+});
 
 const M15 = 15 * 60 * 1000;
 // 10-bar synchronized timeline.

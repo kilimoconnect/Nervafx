@@ -556,14 +556,14 @@
       var pips=(pos?'+':'')+Number(r.favPips||0).toFixed(1);
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
       var trTs=r.triggerUtc?eatStamp(Date.parse(r.triggerUtc)):'—';
-      var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' ago'):'';
+      var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' elapsed'):'';
       var ep=(r.entryPrice!=null)?Number(r.entryPrice).toFixed(precOf(r.pair)):'—';
       var np=(r.nowPrice!=null)?Number(r.nowPrice).toFixed(precOf(r.pair)):'—';
       var barw=Math.max(4,Math.round(Math.abs(r.favPips||0)/maxAbs*100));
       h+='<tr data-pair="'+r.pair+'"'+(r.h4NowAligned?' class="h4row"':'')+'><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+disp+ls+h4b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
-        +'<td class="s" title="'+durAgo+'">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
+        +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num">'+ep+'</td><td class="num">'+np+'</td>'
         +'<td class="num" style="color:'+col+';font-weight:800">'+pips+'</td>'
         +'<td class="num" style="color:'+col+'">'+pct+'</td>'

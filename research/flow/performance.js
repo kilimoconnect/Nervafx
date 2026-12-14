@@ -24,6 +24,29 @@
 
 const { gapBps, GAP_FLOOR_BPS } = require('./ranking');
 
+const DAY_MS = 86400000;
+// Day-of-week for a local day index (days since the Unix epoch in the given tz). 1970-01-01 was a
+// Thursday, so dow 0=Sunday … 6=Saturday = ((dayIndex % 7) + 4) mod 7.
+function _isWeekendDay(dayIndex) { const dow = ((((dayIndex % 7) + 7) % 7) + 4) % 7; return dow === 0 || dow === 6; }
+/**
+ * Elapsed time between two instants EXCLUDING Saturday and Sunday (in the given tz — EAT here). The FX
+ * market is shut over the weekend, so a setup opened Friday and read Monday should show ~0 weekend time,
+ * not two extra days. Walks midnight-aligned local-day segments and sums only the weekday ones.
+ */
+function businessDurationMs(fromMs, toMs, tz) {
+  tz = tz || 0;
+  if (!(toMs > fromMs)) return 0;
+  let total = 0, t = fromMs;
+  while (t < toMs) {
+    const dayIndex = Math.floor((t + tz) / DAY_MS);
+    const nextMidnight = (dayIndex + 1) * DAY_MS - tz;
+    const segEnd = Math.min(nextMidnight, toMs);
+    if (!_isWeekendDay(dayIndex)) total += (segEnd - t);
+    t = segEnd;
+  }
+  return total;
+}
+
 /**
  * opts:
  *   series      { CCY: { ms:[], pp:[], dir:[], formDir:[] } } — index-aligned to one synchronized grid
@@ -47,6 +70,7 @@ function trackPerformance(opts) {
   const priceAt = opts.priceAt || (() => null);
   const pipOf = opts.pipOf || (() => 0.0001);
   const gapFloor = (opts.gapFloor != null) ? opts.gapFloor : GAP_FLOOR_BPS;
+  const tz = opts.tzOffsetMs || 0;   // local tz (EAT) for the weekend-excluded duration
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -108,7 +132,8 @@ function trackPerformance(opts) {
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
-      favPips, favPct, gap: gapNow, durationMs: ms[last] - triggerMs,
+      favPips, favPct, gap: gapNow,
+      durationMs: businessDurationMs(triggerMs, ms[last], tz),   // weekend (Sat/Sun) time excluded
       h4Now, h4NowAligned: (h4Now === L),
     });
   });
@@ -117,4 +142,4 @@ function trackPerformance(opts) {
   return out;
 }
 
-module.exports = { trackPerformance };
+module.exports = { trackPerformance, businessDurationMs };

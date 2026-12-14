@@ -350,7 +350,12 @@ function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite
 // pp=0 at the baseline, so a different baseline shifts every brick level and the direction can diverge;
 // using one baseline everywhere means the chart you look at is exactly the bricks that drive setups.
 async function loadContinuousIndexBuilt(sb, asOfMs) {
-  const fromMs = asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS;
+  // Window START is anchored to the EAT day boundary (dayStart), not the exact as-of minute, so the
+  // pp baseline — and therefore every Renko brick level — is IDENTICAL for all as-of times within the
+  // same EAT day. Without this, sliding the as-of a couple of hours shifts the whole pp curve by a
+  // small constant and flips borderline bricks (a pair blinking in/out of the list between 11:00 and
+  // 13:00). The END still tracks the real as-of, so live data up to the minute is included.
+  const fromMs = dayStart(asOfMs) - COMPARE_LOOKBACK_DAYS * DAY_MS;
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   return buildIndices(by, { baseMs: M15_MS });
 }
@@ -378,9 +383,12 @@ function netMovePct(candles, cutoffMs, windowMs, intMs) {
 }
 
 async function computeCompareData(sb, q, asOfMs) {
-  // Continuous engine: a FIXED lookback from the cutoff (no sliding/daily baseline). ?asOf sets the
-  // replay cutoff; ?date/?days/?since no longer reshape the compare engine (chart display only).
-  const fromMs = asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS;
+  // Continuous engine: a FIXED lookback whose START is anchored to the EAT day boundary (dayStart), so
+  // the pp baseline (built.firstMs) and every Renko brick level are stable for all as-of times within
+  // the same EAT day — the same historical bar reads the same direction whether the as-of is 11:00 or
+  // 13:00, instead of a borderline pair blinking in and out as the window slid by the minute. The cutoff
+  // still tracks the real as-of. ?date/?days/?since no longer reshape the compare engine (chart only).
+  const fromMs = dayStart(asOfMs) - COMPARE_LOOKBACK_DAYS * DAY_MS;
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   const built = buildIndices(by, { baseMs: M15_MS });
   if (!built.ok) return { available: false, reason: built.reason };
@@ -794,7 +802,7 @@ module.exports = async function handler(req, res) {
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms <= atMs) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
         return ans >= 0 ? arr[ans].close : null;
       };
-      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS });
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS });
       const list = rows.map((r) => ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
