@@ -153,3 +153,71 @@ test('no active setup at the cutoff → not tracked', () => {
   const rows = trackPerformance({ series: s, pairs: ['EUR_USD'], priceAt, pipOf, ...m });
   assert.strictEqual(rows.length, 0);
 });
+
+// ── time-adjusted momentum: velocity, volatility-normalized velocity, acceleration, status ──────────
+const M15b = 15 * 60 * 1000, Nb = 40;
+const msB = Array.from({ length: Nb }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15b);  // 40 bars = 9.75h, all weekday
+// EUR up / USD down throughout → EUR_USD is a LONG setup from bar 0 (same shape for GBP/JPY when added).
+function upDownSeries() {
+  return {
+    EUR: { ms: msB, pp: msB.map((_, i) => +(i * 0.10).toFixed(4)), dir: msB.map(() => 'up'), formDir: msB.map(() => 'up') },
+    USD: { ms: msB, pp: msB.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msB.map(() => 'down'), formDir: msB.map(() => 'down') },
+  };
+}
+const gatesAllOn = (pair) => ({
+  dailyByBar: { [pair]: msB.map(() => 'up') },
+  bosByBar: { [pair]: msB.map(() => ({ h1: null, h4: 'up' })) },
+  entryByBar: { [pair]: msB.map(() => 'up') },
+});
+
+test('velocity = move% ÷ elapsed hours; normalized = raw ÷ typical; null vol baseline keeps the row', () => {
+  const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
+  const base = { series: upDownSeries(), pairs: ['EUR_USD'], priceAt: price, pipOf: () => 0.0001, ...gatesAllOn('EUR_USD') };
+  const r = trackPerformance({ ...base, hourlyVolPct: () => 0.10 })[0];
+  const hours = r.durationMs / 3600000;
+  assert.ok(Math.abs(r.rawVelPct - r.favPct / hours) < 1e-9, 'rawVelPct = favPct / elapsed hours');
+  assert.ok(Math.abs(r.normVel - r.rawVelPct / 0.10) < 1e-9, 'normVel = rawVel ÷ typical hourly movement');
+  assert.strictEqual(r.typHourlyPct, 0.10);
+  const r2 = trackPerformance({ ...base, hourlyVolPct: () => null })[0];   // insufficient history
+  assert.strictEqual(r2.normVel, null, 'no vol baseline → normVel null');
+  assert.ok(r2.rawVelPct > 0, 'but the row is still produced with a raw velocity');
+});
+
+test('ranking is by normalized velocity: equal raw velocity, the lower-volatility pair ranks first', () => {
+  const s = upDownSeries();
+  s.GBP = { ms: msB, pp: msB.map((_, i) => +(i * 0.10).toFixed(4)), dir: msB.map(() => 'up'), formDir: msB.map(() => 'up') };
+  s.JPY = { ms: msB, pp: msB.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msB.map(() => 'down'), formDir: msB.map(() => 'down') };
+  const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
+  const gates = {
+    dailyByBar: { EUR_USD: msB.map(() => 'up'), GBP_JPY: msB.map(() => 'up') },
+    bosByBar: { EUR_USD: msB.map(() => ({ h1: null, h4: 'up' })), GBP_JPY: msB.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msB.map(() => 'up'), GBP_JPY: msB.map(() => 'up') },
+  };
+  const rows = trackPerformance({ series: s, pairs: ['EUR_USD', 'GBP_JPY'], priceAt: price, pipOf: () => 0.0001,
+    hourlyVolPct: (p) => (p === 'GBP_JPY' ? 0.10 : 0.20), ...gates });
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].pair, 'GBP_JPY', 'half the volatility → double the normalized velocity → ranks first');
+  assert.ok(rows[0].normVel > rows[1].normVel);
+  assert.ok(Math.abs(rows[0].rawVelPct - rows[1].rawVelPct) < 1e-9, 'identical raw velocity — only the vol baseline differs');
+});
+
+test('status: price moving against the trade → negative, and the velocity sign is preserved', () => {
+  const fall = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1400 - i * 0.0010).toFixed(5); };
+  const r = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: fall, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, ...gatesAllOn('EUR_USD') })[0];
+  assert.ok(r.favPct < 0, 'a falling price is adverse for the LONG');
+  assert.strictEqual(r.status, 'negative');
+  assert.ok(r.normVel < 0, 'negative normalized velocity (ranks last)');
+});
+
+test('status: accelerating price → strong; decelerating → slowing (acceleration from the price path)', () => {
+  const conv = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + 0.00001 * i * i).toFixed(6); };     // convex ↑
+  const conc = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + 0.01 * Math.sqrt(i)).toFixed(6); }; // concave ↑
+  const vol = { hourlyVolPct: () => 0.10 }, g = gatesAllOn('EUR_USD');
+  const strong = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: conv, pipOf: () => 0.0001, ...vol, ...g })[0];
+  assert.ok(strong.favPct > 0 && strong.accelPctPerHr > 0, 'gaining momentum');
+  assert.strictEqual(strong.status, 'strong');
+  const slow = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: conc, pipOf: () => 0.0001, ...vol, ...g })[0];
+  assert.ok(slow.favPct > 0 && slow.accelPctPerHr < 0, 'losing momentum');
+  assert.strictEqual(slow.status, 'slowing');
+});

@@ -104,6 +104,12 @@ function trackPerformance(opts) {
   const tz = opts.tzOffsetMs || 0;   // local tz (EAT) for the weekend-excluded duration
   const minDurationMs = opts.minDurationMs || 0;   // hide setups younger than this (weekend-excluded)
   const flipTolMs = opts.flipToleranceMs || 0;     // hold through brief opposition lapses (trading time)
+  // TIME-ADJUSTED MOMENTUM: rank by how fast a pair moves in the trade direction RELATIVE to its own
+  // normal movement, not by accumulated pips. hourlyVolPct(pair) = that pair's typical |hourly %| move
+  // (avg absolute H1 return over a trailing window) — the volatility baseline that stops naturally
+  // volatile pairs from always topping the list. accelHours = the window (each side) for acceleration.
+  const hourlyVolPct = (typeof opts.hourlyVolPct === 'function') ? opts.hourlyVolPct : null;
+  const accelHours = opts.accelHours || 3;
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -158,15 +164,49 @@ function trackPerformance(opts) {
     const h4Now = (bbNow && bbNow.h4) ? bbNow.h4 : null;
     const durationMs = businessDurationMs(triggerMs, ms[last], tz);   // weekend (Sat/Sun) time excluded
     if (durationMs < minDurationMs) return;   // too young — not shown yet
+
+    // ── time-adjusted momentum ──────────────────────────────────────────────────────────────────
+    const hours = durationMs / 3600000;
+    const rawVelPct = hours > 0 ? favPct / hours : null;                 // %/hr in the trade direction (signed)
+    const typV = hourlyVolPct ? hourlyVolPct(pair) : null;               // pair's typical |hourly %| (vol baseline)
+    const normVel = (rawVelPct != null && typV && typV > 0) ? rawVelPct / typV : null;  // × typical (signed; neg kept)
+    // ACCELERATION = recent velocity − prior velocity, from the pair's OWN price path over two equal
+    // `accelHours` windows ending at the cutoff, signed by the trade direction (positive = gaining). Fully
+    // reproducible from completed prices — no stored snapshots. null when the price history is too short.
+    let accelPctPerHr = null;
+    const H = accelHours * 3600000;
+    const pH = priceAt(pair, ms[last] - H), p2H = priceAt(pair, ms[last] - 2 * H);
+    if (pH != null && p2H != null && isFinite(pH) && isFinite(p2H) && pH !== 0 && p2H !== 0 && nowPrice !== 0) {
+      const vCur = ((baseUp ? (nowPrice - pH) : (pH - nowPrice)) / pH * 100) / accelHours;
+      const vPrev = ((baseUp ? (pH - p2H) : (p2H - pH)) / p2H * 100) / accelHours;
+      accelPctPerHr = vCur - vPrev;
+    }
+    // Status: Negative (moving against) / Strong (profitable & not decelerating) / Slowing (profitable but
+    // velocity declining) / Positive (profitable, acceleration unknown from the available history).
+    let status;
+    if (favPct < 0) status = 'negative';
+    else if (accelPctPerHr == null) status = 'positive';
+    else if (accelPctPerHr >= 0) status = 'strong';
+    else status = 'slowing';
+
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
       favPips, favPct, gap: gapNow, durationMs,
+      rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
       h4Now, h4NowAligned: (h4Now === L),
     });
   });
-  // Best-performing first (favourable pips desc), then wider gap, then pair name (deterministic).
-  out.sort((a, b) => (b.favPips - a.favPips) || (b.gap - a.gap) || (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0));
+  // PRIMARY RANK = volatility-normalized velocity desc (moving fastest relative to its own normal). Pairs
+  // with no vol baseline (insufficient H1) sort last. Ties → raw velocity, then wider gap, then pair name.
+  const cmp = (a, b) => (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
+  out.sort((a, b) => {
+    const an = a.normVel == null, bn = b.normVel == null;
+    if (an && bn) return ((b.rawVelPct || 0) - (a.rawVelPct || 0)) || (b.gap - a.gap) || cmp(a, b);
+    if (an) return 1;
+    if (bn) return -1;
+    return (b.normVel - a.normVel) || ((b.rawVelPct || 0) - (a.rawVelPct || 0)) || (b.gap - a.gap) || cmp(a, b);
+  });
   return out;
 }
 
