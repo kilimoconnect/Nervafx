@@ -344,18 +344,27 @@ async function calibratedEntrySteps(sb, calBaseMs) {
 // the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
 function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
 
+// Start of the EAT week (Monday 00:00 EAT) containing `ms`. 1970-01-01 (EAT day 0) was a Thursday, so a
+// day index di is a Monday when (di + 3) % 7 === 0; days-since-Monday = (di + 3) % 7.
+function eatWeekStart(ms) {
+  const d = dayStart(ms);
+  const di = Math.floor((d + EAT_OFFSET_MS) / DAY_MS);
+  return d - (((di + 3) % 7 + 7) % 7) * DAY_MS;
+}
+
 // The CANONICAL continuous index build: the SAME fixed COMPARE_LOOKBACK_DAYS window that the 8-Index
 // Compare / strength engine / alert use. The single-index chart loads this (not a rolling window) so
 // its Renko bricks and confirmed direction are IDENTICAL to the engine's — a Renko grid is anchored at
 // pp=0 at the baseline, so a different baseline shifts every brick level and the direction can diverge;
 // using one baseline everywhere means the chart you look at is exactly the bricks that drive setups.
 async function loadContinuousIndexBuilt(sb, asOfMs) {
-  // Window START is anchored to the EAT day boundary (dayStart), not the exact as-of minute, so the
-  // pp baseline — and therefore every Renko brick level — is IDENTICAL for all as-of times within the
-  // same EAT day. Without this, sliding the as-of a couple of hours shifts the whole pp curve by a
-  // small constant and flips borderline bricks (a pair blinking in/out of the list between 11:00 and
-  // 13:00). The END still tracks the real as-of, so live data up to the minute is included.
-  const fromMs = dayStart(asOfMs) - COMPARE_LOOKBACK_DAYS * DAY_MS;
+  // Window START is anchored to the EAT WEEK boundary (Monday 00:00 EAT), not the exact as-of minute, so
+  // the pp baseline — and therefore every Renko brick level — is IDENTICAL for every as-of time within
+  // the same week-of-(as-of − lookback). Without this, sliding the as-of even one day shifts the whole
+  // pp curve by a small constant and flips borderline bricks, so a continuously-trending pair blinks in
+  // and out of the list from one day to the next. The END still tracks the real as-of, so live data up
+  // to the minute is included. (A residual jump remains only when the as-of crosses a week boundary.)
+  const fromMs = eatWeekStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   return buildIndices(by, { baseMs: M15_MS });
 }
@@ -383,12 +392,13 @@ function netMovePct(candles, cutoffMs, windowMs, intMs) {
 }
 
 async function computeCompareData(sb, q, asOfMs) {
-  // Continuous engine: a FIXED lookback whose START is anchored to the EAT day boundary (dayStart), so
-  // the pp baseline (built.firstMs) and every Renko brick level are stable for all as-of times within
-  // the same EAT day — the same historical bar reads the same direction whether the as-of is 11:00 or
-  // 13:00, instead of a borderline pair blinking in and out as the window slid by the minute. The cutoff
-  // still tracks the real as-of. ?date/?days/?since no longer reshape the compare engine (chart only).
-  const fromMs = dayStart(asOfMs) - COMPARE_LOOKBACK_DAYS * DAY_MS;
+  // Continuous engine: a FIXED lookback whose START is anchored to the EAT WEEK boundary (Monday 00:00
+  // EAT), so the pp baseline (built.firstMs) and every Renko brick level are stable for all as-of times
+  // within the same week-of-(as-of − lookback) — the same historical bar reads the same direction across
+  // different as-of DAYS, so a continuously-trending pair no longer appears on one day and vanishes the
+  // next (e.g. EUR/AUD on 9 Oct but not 8 Oct). The cutoff still tracks the real as-of; a residual jump
+  // remains only when the as-of crosses a week boundary. ?date/?days/?since no longer reshape it.
+  const fromMs = eatWeekStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   const built = buildIndices(by, { baseMs: M15_MS });
   if (!built.ok) return { available: false, reason: built.reason };
