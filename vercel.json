@@ -3,12 +3,14 @@
   "crons": [
     { "path": "/api/cron-backtest-sync", "schedule": "*/15 * * * *" },
     { "path": "/api/cron-bos-alerts", "schedule": "5-59/15 * * * *" },
+    { "path": "/api/cron-flow-index", "schedule": "10-59/15 * * * *" },
     { "path": "/api/run-pipeline?force=1", "schedule": "3 * * * *" }
   ],
   "functions": {
     "api/news-parse.js":          { "maxDuration": 30 },
     "api/run-pipeline.js":        { "maxDuration": 300 },
     "api/cron-backtest-sync.js":  { "maxDuration": 300 },
+    "api/cron-flow-index.js":     { "maxDuration": 300 },
     "api/backfill-m5.js":         { "maxDuration": 300 },
     "api/inverted-flow.js":       { "maxDuration": 300 },
     "api/cron-bos-alerts.js":     { "maxDuration": 300 },
