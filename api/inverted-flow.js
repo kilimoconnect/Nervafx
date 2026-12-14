@@ -344,12 +344,14 @@ async function calibratedEntrySteps(sb, calBaseMs) {
 // the UI step box); absent, each currency uses its dynamic volatility-calibrated step. Clamped sane.
 function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite(m) && m > 0) ? Math.min(5, Math.max(0.001, m)) : null; }
 
-// Start of the EAT week (Monday 00:00 EAT) containing `ms`. 1970-01-01 (EAT day 0) was a Thursday, so a
-// day index di is a Monday when (di + 3) % 7 === 0; days-since-Monday = (di + 3) % 7.
-function eatWeekStart(ms) {
-  const d = dayStart(ms);
-  const di = Math.floor((d + EAT_OFFSET_MS) / DAY_MS);
-  return d - (((di + 3) % 7 + 7) % 7) * DAY_MS;
+// Start of the EAT MONTH (the 1st at 00:00 EAT) containing `ms`. Anchoring the lookback window's start
+// to a monthly boundary keeps the index pp baseline — hence every Renko brick level and the derived
+// trigger times — IDENTICAL for every as-of whose (as-of − lookback) falls in the same calendar month,
+// so scrubbing consecutive days no longer re-sequences the bricks. A baseline jump then remains only
+// when (as-of − lookback) crosses a month boundary (≈ once a month) instead of every day/week.
+function eatMonthStart(ms) {
+  const d = new Date(ms + EAT_OFFSET_MS);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - EAT_OFFSET_MS;
 }
 
 // The CANONICAL continuous index build: the SAME fixed COMPARE_LOOKBACK_DAYS window that the 8-Index
@@ -358,13 +360,13 @@ function eatWeekStart(ms) {
 // pp=0 at the baseline, so a different baseline shifts every brick level and the direction can diverge;
 // using one baseline everywhere means the chart you look at is exactly the bricks that drive setups.
 async function loadContinuousIndexBuilt(sb, asOfMs) {
-  // Window START is anchored to the EAT WEEK boundary (Monday 00:00 EAT), not the exact as-of minute, so
-  // the pp baseline — and therefore every Renko brick level — is IDENTICAL for every as-of time within
-  // the same week-of-(as-of − lookback). Without this, sliding the as-of even one day shifts the whole
-  // pp curve by a small constant and flips borderline bricks, so a continuously-trending pair blinks in
-  // and out of the list from one day to the next. The END still tracks the real as-of, so live data up
-  // to the minute is included. (A residual jump remains only when the as-of crosses a week boundary.)
-  const fromMs = eatWeekStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
+  // Window START is anchored to the EAT MONTH boundary (the 1st, 00:00 EAT), not the exact as-of minute,
+  // so the pp baseline — and therefore every Renko brick level — is IDENTICAL for every as-of whose
+  // (as-of − lookback) falls in the same calendar month. Without this, sliding the as-of even one day
+  // shifts the whole pp curve by a small constant and re-sequences borderline bricks, so a continuously
+  // -trending pair blinks in and out (and its trigger time moves) from one day to the next. The END
+  // still tracks the real as-of. (A residual jump remains only at a month boundary of as-of − lookback.)
+  const fromMs = eatMonthStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   return buildIndices(by, { baseMs: M15_MS });
 }
@@ -392,13 +394,14 @@ function netMovePct(candles, cutoffMs, windowMs, intMs) {
 }
 
 async function computeCompareData(sb, q, asOfMs) {
-  // Continuous engine: a FIXED lookback whose START is anchored to the EAT WEEK boundary (Monday 00:00
-  // EAT), so the pp baseline (built.firstMs) and every Renko brick level are stable for all as-of times
-  // within the same week-of-(as-of − lookback) — the same historical bar reads the same direction across
-  // different as-of DAYS, so a continuously-trending pair no longer appears on one day and vanishes the
-  // next (e.g. EUR/AUD on 9 Oct but not 8 Oct). The cutoff still tracks the real as-of; a residual jump
-  // remains only when the as-of crosses a week boundary. ?date/?days/?since no longer reshape it.
-  const fromMs = eatWeekStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
+  // Continuous engine: a FIXED lookback whose START is anchored to the EAT MONTH boundary (the 1st, 00:00
+  // EAT), so the pp baseline (built.firstMs) and every Renko brick level are stable for all as-of whose
+  // (as-of − lookback) falls in the same calendar month — the same historical bar reads the same
+  // direction (and the same trigger time) across different as-of DAYS, so a continuously-trending pair no
+  // longer appears on one day and vanishes the next (e.g. EUR/AUD on 9 Oct but not 8 Oct, or EUR/CAD's
+  // trigger moving between 7 and 8 Oct). The cutoff still tracks the real as-of; a residual jump remains
+  // only at a month boundary of as-of − lookback. ?date/?days/?since no longer reshape it.
+  const fromMs = eatMonthStart(asOfMs - COMPARE_LOOKBACK_DAYS * DAY_MS);
   const by = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * M15_MS), toIso: iso(asOfMs) }, 8);
   const built = buildIndices(by, { baseMs: M15_MS });
   if (!built.ok) return { available: false, reason: built.reason };
