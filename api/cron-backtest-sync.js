@@ -184,6 +184,19 @@ module.exports = async function handler(req, res) {
     console.error('[BT-SYNC] shift alerts error:', (e && e.message) || e);
   }
 
+  // Append the persisted continuous inverted-flow index (sql/037) — the project uses the external
+  // cron-job.org heartbeat, not Vercel native cron, so the store must advance here, not from its own
+  // (never-firing) cron. Cheap: a couple of new bars per tick, carried forward-only steps (no H1 reload).
+  // Append-only (no-ops on an empty cursor) and always non-fatal — must never affect the candle sync.
+  let flowIndex = null;
+  try {
+    const { runFlowIndexAdvance } = require('../src/flowIndexAdvance');
+    flowIndex = await runFlowIndexAdvance(sb, { source: 'candle-sync', guardMs: 60000 });
+  } catch (e) {
+    flowIndex = { ok: false, error: String((e && e.message) || e) };
+    console.error('[BT-SYNC] flow-index advance error:', (e && e.message) || e);
+  }
+
   for (const tf of TIMEFRAMES) {
     // Check deadline before starting next timeframe
     if (Date.now() - t0 > DEADLINE_MS) {
@@ -237,6 +250,7 @@ module.exports = async function handler(req, res) {
     details: log,
     bosAlerts,
     shiftAlerts,
+    flowIndex,
   });
 };
 
