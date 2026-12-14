@@ -68,6 +68,17 @@ test('h4NowAligned is false when the H4 BoS has lapsed by the cutoff, but the pa
   assert.strictEqual(rows[0].h4NowAligned, false, 'not highlighted — H4 BoS lapsed');
 });
 
+test('minDurationMs hides setups whose weekday elapsed time is under the threshold', () => {
+  // trigger at bar 8 (entry only aligns then) → elapsed = 1 bar = 15 min.
+  const m = maps({ dailyFrom: 0, bosFrom: 0, entryFrom: 8 });
+  const base = { series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf, ...m };
+  const shown = trackPerformance(base);
+  assert.strictEqual(shown.length, 1, 'shown with no minimum');
+  assert.ok(shown[0].durationMs < 3600000, 'under an hour of elapsed time');
+  const hidden = trackPerformance({ ...base, minDurationMs: 3600000 });
+  assert.strictEqual(hidden.length, 0, 'hidden when younger than 1 hour');
+});
+
 test('entry Renko never aligns → the pair is NOT tracked', () => {
   const daily = ms.map(() => 'up'), bos = ms.map(() => ({ h1: null, h4: 'up' })), entry = ms.map(() => 'down');
   const rows = trackPerformance({ series: baseSeries(), pairs: ['EUR_USD'], priceAt, pipOf,

@@ -845,6 +845,7 @@
       leg.innerHTML='<span class="k">tracked from first alert trigger → until the direction flips</span>'
         +'<span class="k">move = pair price in the trade direction since trigger (pips · %)</span>'
         +'<span class="k"><span class="sw up"></span> highlighted = an H4 BoS in the trade direction at the selected time</span>'
+        +'<span class="k">setups under 1h of elapsed time are hidden · weekends excluded</span>'
         +'<span class="k">calculation-based · select date &amp; time to see the past</span>';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
     }

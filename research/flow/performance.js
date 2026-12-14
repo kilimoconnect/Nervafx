@@ -71,6 +71,7 @@ function trackPerformance(opts) {
   const pipOf = opts.pipOf || (() => 0.0001);
   const gapFloor = (opts.gapFloor != null) ? opts.gapFloor : GAP_FLOOR_BPS;
   const tz = opts.tzOffsetMs || 0;   // local tz (EAT) for the weekend-excluded duration
+  const minDurationMs = opts.minDurationMs || 0;   // hide setups younger than this (weekend-excluded)
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -129,11 +130,12 @@ function trackPerformance(opts) {
     // still agrees with the trade direction. Used to flag pairs that currently carry an H4 BoS in-lean.
     const bbNow = pb ? pb[last] : null;
     const h4Now = (bbNow && bbNow.h4) ? bbNow.h4 : null;
+    const durationMs = businessDurationMs(triggerMs, ms[last], tz);   // weekend (Sat/Sun) time excluded
+    if (durationMs < minDurationMs) return;   // too young — not shown yet
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
-      favPips, favPct, gap: gapNow,
-      durationMs: businessDurationMs(triggerMs, ms[last], tz),   // weekend (Sat/Sun) time excluded
+      favPips, favPct, gap: gapNow, durationMs,
       h4Now, h4NowAligned: (h4Now === L),
     });
   });
