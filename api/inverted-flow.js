@@ -31,7 +31,7 @@ const { M5_MS, M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/compar
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision, pairPip } = require('../research/flow/config');
 const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
 const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, GAP_FLOOR_BPS } = require('../research/flow/ranking');
-const { trackPerformance } = require('../research/flow/performance');
+const { trackPerformance, currentLeanEpisode } = require('../research/flow/performance');
 const { runBlocks } = require('../research/flow/blocks');
 const { runSegmented } = require('../research/flow/flowIndex');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
@@ -354,8 +354,7 @@ function stepOverrideOf(q) { const m = parseFloat(q && q.step); return (isFinite
 // (rankedSetups, currencySpeed, directionShift, trackPerformance) works unchanged. Returns { ok:false }
 // — so computeCompareData falls back to the proven live path — when the store is empty, stale (the cron
 // has not caught up to the cutoff), or a ?step flat override is in force (which the store cannot honour).
-const STORE_LOOKBACK_DAYS = 90;   // window exposed to the setup/episode walk (fixed → as-of independent)
-const STORE_LEADIN_DAYS = 20;     // extra history before the window so the resumed bricks are exact in-window
+const STORE_LEADIN_DAYS = 25;     // internal history before the exposed window so resumed bricks are exact in-window
 async function loadStoreBars(sb, fromMs, toMs) {
   const rows = [];
   for (let off = 0; ; off += 1000) {
@@ -386,7 +385,10 @@ async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
   const state = (cur && cur[0]) ? cur[0].state : null;
   if (lastStored == null || lastStored < cutoffMs - 2 * M15_MS) return { ok: false, reason: 'store empty or behind cutoff' };
 
-  const windowFrom = cutoffMs - STORE_LOOKBACK_DAYS * DAY_MS;
+  // Exposed window = the SAME fixed lookback the live Compare uses (so the cards/ranking/gap match), but
+  // here anchored to the cutoff (not the EAT month) so it is as-of independent. The lead-in before it is
+  // internal: the Renko resumes across it so every brick inside the exposed window is reproduced exactly.
+  const windowFrom = cutoffMs - COMPARE_LOOKBACK_DAYS * DAY_MS;
   const leadFrom = windowFrom - STORE_LEADIN_DAYS * DAY_MS;
   const bars = await loadStoreBars(sb, leadFrom, cutoffMs);
   if (bars.length < 2) return { ok: false, reason: 'insufficient stored bars' };
@@ -408,8 +410,9 @@ async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
 
   // resume each currency from its last stored brick before the lead-in (a brick confirm is an exact engine
   // boundary: pending empty, Cu at the close). Bricks within the window are then reproduced exactly.
-  const bundle = { ok: true, steps: {}, series: {}, panels: [], ranking: [], formingDirs: {}, speedByCcy: {}, baselineMs: bars[0].ms, source: 'store', calibration: { ok: true, params: { source: 'store', lookbackDays: STORE_LOOKBACK_DAYS }, meta: {}, calBaseMs: null } };
+  const bundle = { ok: true, steps: {}, series: {}, panels: [], ranking: [], formingDirs: {}, speedByCcy: {}, baselineMs: windowFrom, source: 'store', calibration: { ok: true, params: { source: 'store', lookbackDays: COMPARE_LOOKBACK_DAYS }, meta: {}, calBaseMs: null } };
   const so = speedOpts || {};
+  let baselineSet = false;
   for (const c of CURRENCIES) {
     const { data: rb } = await sb.from('flow_index_bricks').select('close_pp,step_pp,dir,confirm_ms').eq('currency', c).lt('confirm_ms', leadFrom).order('confirm_ms', { ascending: false }).limit(1);
     const prior = rb && rb[0] ? rb[0] : null;
@@ -422,9 +425,13 @@ async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
     const r = runSegmented(obs, stepFor, seed, c, 3);
     const seedDir = seed ? seed.resume.dir : null;
     const dir = dirSeries(obs, r.events, seedDir);
-    const formDir = dir.slice();                           // forming follows the confirmed direction
-    const base0 = obs[0].value;                            // rebase pp to the window start (display only; gap invariant)
-    bundle.series[c] = { ms: obs.map((o) => o.ms), pp: obs.map((o) => +(o.value - base0).toFixed(6)), dir, formDir };
+    // Slice the EXPOSED series to the window (the lead-in is internal only). Rebase pp to the window start
+    // for a readable axis — the gap/lean are baseline-invariant, so gating/ranking are unaffected.
+    let w0 = obs.findIndex((o) => o.ms >= windowFrom); if (w0 < 0) w0 = obs.length - 1;
+    const wObs = obs.slice(w0), wDir = dir.slice(w0), base0 = wObs[0].value;
+    const formDir = wDir.slice();                          // forming follows the confirmed direction
+    if (!baselineSet) { bundle.baselineMs = wObs[0].ms; baselineSet = true; }
+    bundle.series[c] = { ms: wObs.map((o) => o.ms), pp: wObs.map((o) => +(o.value - base0).toFixed(6)), dir: wDir, formDir };
 
     const step = r.step || stepFor(c, cutoffMs);
     const flow = { events: r.events, blocks: r.blocks, forming: r.forming, step, finalDir: r.finalDir };
@@ -432,7 +439,7 @@ async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
     const extBps = trendExtensionBps(obs, cutoffMs, r.finalDir);
     const sp = currencySpeed(flow, { step, cutoffMs, closureGapMs: so.closureGapMs, baselineN: so.baselineN, minPrior: so.minPrior });
     bundle.speedByCcy[c] = sp;
-    const lastRaw = obs[obs.length - 1].value;
+    const lastRaw = wObs[wObs.length - 1].value;
     bundle.panels.push({
       currency: c, available: true, reason: null, step,
       lastPp: +(lastRaw - base0).toFixed(6), lastIndexValue: 100 + lastRaw,
@@ -892,12 +899,18 @@ module.exports = async function handler(req, res) {
       const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
       if (!cd.available) return res.json({ ok: true, available: false, reason: cd.reason, mode, view });
       const timelineMs = (() => { let ms = null; CURRENCIES.forEach((c) => { const s = cd.series[c]; if (s && s.ms && (!ms || s.ms.length > ms.length)) ms = s.ms; }); return ms || []; })();
-      // Pairs with a CONFIRMED active opposing setup at the cutoff (the only ones that can still be tracked).
+      // HOLD-THROUGH-BRIEF-DIPS tolerance (shared by membership + trigger): a brief, immediately-reversed
+      // counter-brick in one index must not drop/retrigger a setup; only a sustained flip does. Default =
+      // 1 trading day (bridges a one-day wobble, never a multi-day reversal). ?flipTolHours overrides (0=strict).
+      const flipTolRaw = parseFloat(q.flipTolHours);
+      const flipToleranceMs = isFinite(flipTolRaw) ? Math.max(0, Math.min(72, flipTolRaw)) * 3600000 : DAY_MS;
+      // Pairs with an active opposing setup at the cutoff — the SAME hysteresis-aware episode walk
+      // trackPerformance uses, so a pair bridging a brief counter-brick stays listed (and keeps its original
+      // trigger) instead of blinking out at the exact cutoff the dip lands on (the drift you saw on AUD/JPY).
       const activePairs = PAIRS.filter((p) => {
         const pq = p.split('_'); const sb2 = cd.series[pq[0]], sq2 = cd.series[pq[1]];
         if (!sb2 || !sq2 || !sb2.dir || !sq2.dir) return false;
-        const i = Math.min(sb2.dir.length, sq2.dir.length) - 1;
-        return i >= 0 && sb2.dir[i] && sq2.dir[i] && sb2.dir[i] !== sq2.dir[i];
+        return currentLeanEpisode(sb2.dir, sq2.dir, timelineMs, flipToleranceMs, EAT_OFFSET_MS).lean != null;
       });
       // Per-bar gate maps over the timeline (daily BoS, intraday H1/H4 BoS, and the small M5 entry Renko).
       const bosByBar = {}, dailyByBar = {}, entryByBar = {};
@@ -933,12 +946,6 @@ module.exports = async function handler(req, res) {
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms <= atMs) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
         return ans >= 0 ? arr[ans].close : null;
       };
-      // HOLD-THROUGH-BRIEF-DIPS: a brief, immediately-reversed counter-brick in one currency index (e.g.
-      // CHF/JPY's single-day JPY counter-brick) must not restart the lean episode / trigger clock; only a
-      // SUSTAINED flip held beyond the tolerance ends it. Default = 1 trading day (bridges a one-day wobble,
-      // never a multi-day genuine reversal). ?flipTolHours overrides (0 = strict/original; capped 72h).
-      const flipTolRaw = parseFloat(q.flipTolHours);
-      const flipToleranceMs = isFinite(flipTolRaw) ? Math.max(0, Math.min(72, flipTolRaw)) * 3600000 : DAY_MS;
       const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs });
       const list = rows.map((r) => ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,

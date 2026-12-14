@@ -48,6 +48,32 @@ function businessDurationMs(fromMs, toMs, tz) {
 }
 
 /**
+ * Current lean EPISODE for a pair at the last bar, with HOLD-THROUGH-BRIEF-DIPS hysteresis. Walks the two
+ * currencies' confirmed-direction series and returns the contiguous opposing run in force at the cutoff:
+ * the opposition may lapse (go neutral or briefly counter-flip) for up to `flipTolMs` of TRADING time
+ * (weekends excluded) without ending the episode — only a SUSTAINED break resets it. flipTolMs=0 = strict
+ * (any lapse ends it, the original behaviour). Returns { lean:'up'|'down'|null, startIdx, lastLeanIdx, n };
+ * lean=null (startIdx<0) means no active opposing setup at the cutoff. Used for BOTH the performance list
+ * MEMBERSHIP and its TRIGGER, so a pair no longer blinks out of the list during the very dip the trigger
+ * bridges (the two were inconsistent before: membership was instantaneous, the trigger hysteretic).
+ */
+function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
+  const n = Math.min((sbDir || []).length, (sqDir || []).length, (ms || []).length);
+  const tol = flipTolMs || 0;
+  let lean = null, startIdx = -1, lastLeanIdx = -1;
+  for (let i = 0; i < n; i++) {
+    const db = sbDir[i], dq = sqDir[i];
+    const opposite = !!db && !!dq && db !== dq;
+    const cur = opposite ? ((db === 'up') ? 'up' : 'down') : null;
+    if (cur && cur === lean) { lastLeanIdx = i; continue; }               // continuing the current lean
+    if (lean != null && lastLeanIdx >= 0 && businessDurationMs(ms[lastLeanIdx], ms[i], tz) <= tol) continue;  // brief lapse — bridge
+    if (cur) { lean = cur; startIdx = i; lastLeanIdx = i; }               // genuine new episode
+    else { lean = null; startIdx = -1; lastLeanIdx = -1; }               // sustained break → no setup
+  }
+  return { lean, startIdx, lastLeanIdx, n };
+}
+
+/**
  * opts:
  *   series      { CCY: { ms:[], pp:[], dir:[], formDir:[] } } — index-aligned to one synchronized grid
  *   pairs       array of pair ids to consider (e.g. the pairs with an active setup at the cutoff)
@@ -92,24 +118,11 @@ function trackPerformance(opts) {
     if (!sb || !sq || !sb.dir || !sq.dir) return;
     const n = Math.min(sb.dir.length, sq.dir.length, N);
     if (n < 2) return;
-    // Current lean episode. Base walk = rankedSetups' contiguous opposing run, PLUS hold-through-brief-
-    // dips hysteresis: the opposition may lapse (neutral or a brief counter-flip) for up to flipTolMs of
-    // trading time without ending the episode; only a sustained break resets it. flipTolMs=0 reproduces
-    // the strict walk exactly (any lapse between two trading bars has >0 business time → not bridged).
-    let lean = null, startIdx = -1, lastLeanIdx = -1;
-    for (let i = 0; i < n; i++) {
-      const db = sb.dir[i], dq = sq.dir[i];
-      const opposite = !!db && !!dq && db !== dq;
-      const cur = opposite ? ((db === 'up') ? 'up' : 'down') : null;
-      if (cur && cur === lean) { lastLeanIdx = i; continue; }          // continuing the current lean
-      if (lean != null && lastLeanIdx >= 0 && businessDurationMs(ms[lastLeanIdx], ms[i], tz) <= flipTolMs) {
-        continue;   // brief lapse within tolerance — bridge it, keep lean/startIdx
-      }
-      if (cur) { lean = cur; startIdx = i; lastLeanIdx = i; }          // genuine new episode
-      else { lean = null; startIdx = -1; lastLeanIdx = -1; }           // sustained break → no setup
-    }
-    if (lean == null || startIdx < 0) return;   // no active setup at the cutoff → not tracked
-    const L = lean, L0 = startIdx, baseUp = (L === 'up');
+    // Current lean episode (hold-through-brief-dips). SAME walk the API uses to decide list membership,
+    // so a pair that is bridging a brief counter-brick is both kept in the list AND tracked here.
+    const ep = currentLeanEpisode(sb.dir, sq.dir, ms, flipTolMs, tz);
+    if (ep.lean == null || ep.startIdx < 0) return;   // no active setup at the cutoff → not tracked
+    const L = ep.lean, L0 = ep.startIdx, baseUp = (L === 'up');
     const green = baseUp ? b : q, red = baseUp ? q : b;
     const gs = series[green], rs = series[red];
     const pb = bosByBar[pair] || null, pd = dailyByBar[pair] || null, pe = entryByBar[pair] || null;
@@ -157,4 +170,4 @@ function trackPerformance(opts) {
   return out;
 }
 
-module.exports = { trackPerformance, businessDurationMs };
+module.exports = { trackPerformance, businessDurationMs, currentLeanEpisode };
