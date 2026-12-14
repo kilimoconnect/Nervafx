@@ -65,10 +65,17 @@ function levelsFor(vu, Cu, dir) {
  *   precision  decimals for body-price rounding (display-safe). Default 6.
  *   intervalMs if given, a gap between consecutive observation ms greater than this flags a gap on
  *              the next event (used by close-only mode to flag scheduled/missing closures).
+ *   resume     tail state from a previous run — { Cu, dir, startValue, startMs, eventSeq, prevMs,
+ *              pending[] } — so the engine CONTINUES a continuous series without recomputing past
+ *              bricks (append-only). When present, EVERY observation is new stream data (there is no
+ *              seed), `anchor` is REQUIRED (the current segment's reference), and only NEW events are
+ *              emitted. A forward-only step change is expressed by resuming with a new anchor (= the
+ *              last confirmed close value) + step + Cu:0 — past bricks keep their original step.
  *
- * Returns { ok, anchor, step, events[], blocks[], forming, finalUnit, finalDir, firstMs, lastMs }.
+ * Returns { ok, anchor, step, events[], blocks[], forming, finalUnit, finalDir, firstMs, lastMs, state }.
  * Each EVENT is one confirmation instant (width = its activity), carrying one or more level bodies
- * (a multi-level jump is one event). `forming` is the trailing unconfirmed interval, if any.
+ * (a multi-level jump is one event). `forming` is the trailing unconfirmed interval, if any. `state`
+ * is the tail snapshot to feed back as `resume` on the next call.
  */
 function runBlocks(observations, opts) {
   const o = opts || {};
@@ -77,26 +84,31 @@ function runBlocks(observations, opts) {
   const obs = (observations || []).filter((p) => p && isFinite(p.value) && isFinite(p.ms));
   if (!obs.length) return { ok: false, reason: 'no observations' };
 
-  // obs[0] is ALWAYS the anchor seed (the first valid observation at the documented start point);
-  // it establishes the reference and is never counted as activity. `anchor` may override the
-  // reference price (defaults to the seed's value) but does not change which observation is the seed.
+  // Without resume: obs[0] is ALWAYS the anchor seed (the first valid observation at the documented
+  // start point); it establishes the reference and is never counted as activity. `anchor` may override
+  // the reference price (defaults to the seed's value) but does not change which observation is the seed.
+  // With resume: there is no seed — the state carries the tail of the previous segment so no past brick
+  // is recomputed, and `anchor` is the current segment reference the caller provides.
+  const resume = o.resume || null;
   const anchor = o.anchor != null ? o.anchor : obs[0].value;
   const priceOf = (u) => { const f = Math.pow(10, precision); return Math.round((anchor + u * step) * f) / f; };
 
-  let Cu = 0;                 // last confirmed close, in integer step-units from the anchor
-  let dir = o.dir0 || null;
+  let Cu = resume ? (resume.Cu || 0) : 0;   // last confirmed close, in integer step-units from the anchor
+  let dir = resume ? (resume.dir || null) : (o.dir0 || null);
   const events = [];
   const blocks = [];
-  let eventSeq = 0;
+  let eventSeq = resume ? (resume.eventSeq || 0) : 0;
 
   // trace + activity accumulated since the last confirmation. startValue is the visual start of the
   // next trace = the previous confirmation's observed value (or the anchor for the first event).
-  let pending = [];           // observations since last confirmation (candidates for activity)
-  let startValue = anchor;
-  let startMs = obs[0].ms;
+  let pending = resume && Array.isArray(resume.pending)
+    ? resume.pending.map((q) => ({ value: q.value, ms: q.ms, bid: q.bid != null ? q.bid : null, ask: q.ask != null ? q.ask : null, stale: !!q.stale }))
+    : [];          // observations since last confirmation (candidates for activity)
+  let startValue = resume ? (resume.startValue != null ? resume.startValue : anchor) : anchor;
+  let startMs = resume ? (resume.startMs != null ? resume.startMs : obs[0].ms) : obs[0].ms;
 
-  const startIdx = 1;         // obs[0] is the seed; counting begins at the next observation
-  let prevMs = obs[0].ms;
+  const startIdx = resume ? 0 : 1;   // without resume obs[0] is the seed; counting begins at obs[1]
+  let prevMs = resume && resume.prevMs != null ? resume.prevMs : obs[0].ms;
 
   for (let i = startIdx; i < obs.length; i++) {
     const p = obs[i];
@@ -177,6 +189,12 @@ function runBlocks(observations, opts) {
     };
   }
 
+  // tail snapshot to resume an append-only continuous series on the next call (see opts.resume).
+  const state = {
+    Cu, dir, startValue, startMs, eventSeq, prevMs,
+    pending: pending.map((q) => ({ value: q.value, ms: q.ms, bid: q.bid != null ? q.bid : null, ask: q.ask != null ? q.ask : null, stale: !!q.stale })),
+  };
+
   return {
     ok: true, anchor, step, precision,
     events, blocks, forming,
@@ -185,7 +203,8 @@ function runBlocks(observations, opts) {
     observations: obs.map((p) => ({ value: p.value, ms: p.ms, bid: p.bid != null ? p.bid : null, ask: p.ask != null ? p.ask : null })),
     finalUnit: Cu, finalDir: dir,
     firstMs: obs[0].ms, lastMs: obs[obs.length - 1].ms,
-    nObs: obs.length - 1,   // seed excluded
+    nObs: resume ? obs.length : obs.length - 1,   // seed excluded only when there is one
+    state,
   };
 }
 
