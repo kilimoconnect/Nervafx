@@ -1,0 +1,30 @@
+name: Backfill M5 candles
+
+# Runs the one-off M5 backfill (scripts/backfill-m5.js) on a clean runner using the repo secrets.
+# Triggers: manual (Run workflow) AND automatically when this workflow or the script is pushed, so the
+# backfill fires once on push. Idempotent (ON CONFLICT DO NOTHING) — safe if it runs more than once.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/backfill-m5.yml'
+      - 'scripts/backfill-m5.js'
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - name: Run M5 backfill
+        env:
+          OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
+          OANDA_BASE_URL: ${{ secrets.OANDA_BASE_URL }}
+          OANDA_ACCOUNT_ID: ${{ secrets.OANDA_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: node scripts/backfill-m5.js
