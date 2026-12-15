@@ -2,12 +2,14 @@
 /**
  * One-off BACKFILL of M5 candles from OANDA for all 28 pairs, from M15/H1 inception (2025-05-19) up to
  * where the existing M5 history begins (2026-04-05). Runs in GitHub Actions (.github/workflows/backfill-m5.yml)
- * so it uses the repo secrets and a clean runner (the local dev box can't reach OANDA and supabase-js hangs
- * there). Fetch via OANDA midpoint candles; write via supabase-js upsert, idempotent on (instrument,timeframe,
- * time) with ignoreDuplicates — safe to re-run. Pair Performance needs M5 for its entry-Renko gate, so without
- * this the Performance view is blank for replay dates before April 2026.
+ * so it uses the repo secrets and a clean runner (the local dev box can't reach OANDA). Fetch via OANDA
+ * midpoint candles; write via raw PostgREST upsert, idempotent on (instrument,timeframe,time) with
+ * resolution=ignore-duplicates — safe to re-run. Pair Performance needs M5 for its entry-Renko gate, so
+ * without this the Performance view is blank for replay dates before April 2026.
  */
-const { createClient } = require('@supabase/supabase-js');
+// NOTE: deliberately NOT using @supabase/supabase-js — its Realtime client needs a global WebSocket, which
+// Node < 22 lacks, so createClient throws on the runner. All writes go through raw PostgREST (fetch), which
+// needs no WebSocket and works on any Node with global fetch (18+).
 const { fetchCandles } = require('../src/oanda');
 const { config } = require('../src/config');
 
@@ -21,14 +23,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Trim defensively — a trailing newline pasted into a GitHub secret silently breaks every request.
 const SUPA_URL = (process.env.SUPABASE_URL || '').trim();
 const SUPA_KEY = (process.env.SUPABASE_SERVICE_KEY || '').trim();
-let sb = null;   // created AFTER the env checks below — createClient throws on an empty url/key, which would
-                 // otherwise crash before any diagnostics print (an opaque exit 1).
 
+// Upsert via raw PostgREST: INSERT ... ON CONFLICT (instrument,timeframe,time) DO NOTHING.
 async function insertBatch(rows) {
   for (let i = 0; i < rows.length; i += 500) {
     const batch = rows.slice(i, i + 500);
-    const { error } = await sb.from('backtest_candles').upsert(batch, { onConflict: 'instrument,timeframe,time', ignoreDuplicates: true });
-    if (error) { const err = new Error('supabase: ' + (error.message || '?')); err.detail = error; throw err; }
+    const res = await fetch(SUPA_URL + '/rest/v1/backtest_candles?on_conflict=instrument,timeframe,time', {
+      method: 'POST',
+      headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify(batch),
+    });
+    if (res.status >= 300) { const err = new Error('supabase ' + res.status); err.detail = (await res.text()).slice(0, 300); throw err; }
   }
 }
 
@@ -87,7 +92,6 @@ async function backfillPair(inst) {
     '| OANDA_API_KEY len', oaRaw.length, 'clean', oaRaw === oaRaw.trim(), '| OANDA_BASE_URL', (process.env.OANDA_BASE_URL || '(default)').trim());
   if (!config.oanda.apiKey) { console.error('OANDA_API_KEY missing from the workflow env'); process.exit(3); }
   if (!SUPA_URL || !SUPA_KEY) { console.error(`SUPABASE_${!SUPA_URL ? 'URL' : 'SERVICE_KEY'} missing/empty in the workflow env — check Settings → Secrets and variables → Actions`); process.exit(3); }
-  sb = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } });
   // Preflight the Supabase service key with a raw REST read (bypasses the supabase-js client entirely) so an
   // auth/whitespace problem is reported clearly up front instead of as an opaque insert failure.
   let preflightStatus = null;
