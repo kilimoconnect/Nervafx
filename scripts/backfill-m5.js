@@ -21,7 +21,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Trim defensively — a trailing newline pasted into a GitHub secret silently breaks every request.
 const SUPA_URL = (process.env.SUPABASE_URL || '').trim();
 const SUPA_KEY = (process.env.SUPABASE_SERVICE_KEY || '').trim();
-const sb = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } });
+let sb = null;   // created AFTER the env checks below — createClient throws on an empty url/key, which would
+                 // otherwise crash before any diagnostics print (an opaque exit 1).
 
 async function insertBatch(rows) {
   for (let i = 0; i < rows.length; i += 500) {
@@ -67,8 +68,9 @@ async function backfillPair(inst) {
   console.log('sanity → SUPABASE_URL len', urlRaw.length, 'clean', urlRaw === urlRaw.trim(), 'https', SUPA_URL.startsWith('https://'),
     '| SERVICE_KEY len', keyRaw.length, 'clean', keyRaw === keyRaw.trim(),
     '| OANDA_API_KEY len', oaRaw.length, 'clean', oaRaw === oaRaw.trim(), '| OANDA_BASE_URL', (process.env.OANDA_BASE_URL || '(default)').trim());
-  if (!config.oanda.apiKey) { console.error('OANDA_API_KEY missing'); process.exit(3); }
-  if (!SUPA_URL || !SUPA_KEY) { console.error('SUPABASE_URL / SUPABASE_SERVICE_KEY missing'); process.exit(3); }
+  if (!config.oanda.apiKey) { console.error('OANDA_API_KEY missing from the workflow env'); process.exit(3); }
+  if (!SUPA_URL || !SUPA_KEY) { console.error(`SUPABASE_${!SUPA_URL ? 'URL' : 'SERVICE_KEY'} missing/empty in the workflow env — check Settings → Secrets and variables → Actions`); process.exit(3); }
+  sb = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } });
   // Preflight the Supabase service key with a raw REST read (bypasses the supabase-js client entirely) so an
   // auth/whitespace problem is reported clearly up front instead of as an opaque insert failure.
   try {
