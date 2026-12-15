@@ -1,14 +1,10 @@
 name: Backfill M5 candles
 
 # Runs the one-off M5 backfill (scripts/backfill-m5.js) on a clean runner using the repo secrets.
-# Triggers: manual (Run workflow) AND automatically when this workflow or the script is pushed, so the
-# backfill fires once on push. Idempotent (ON CONFLICT DO NOTHING) — safe if it runs more than once.
+# Backfill is COMPLETE (2025-05-19 → 2026-04-05 for all 28 pairs). Manual dispatch only now, so it does
+# not re-run on every push; idempotent (ON CONFLICT DO NOTHING) if ever re-run to top up a gap.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/backfill-m5.yml'
-      - 'scripts/backfill-m5.js'
 
 jobs:
   backfill:
