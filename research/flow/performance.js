@@ -81,6 +81,8 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *   dailyByBar  { PAIR: [ 'up'|'down'|null, ... ] } per-bar daily BoS direction
  *   entryByBar  { PAIR: [ 'up'|'down'|null, ... ] } per-bar small-entry-Renko brick direction
  *   priceAt     function(pair, ms) -> close price at/just before ms, or null
+ *   pricePath   function(pair, fromMs, toMs) -> ordered array of the pair's own closes in [fromMs,toMs]
+ *               (for the trend-cleanliness / efficiency factor); optional
  *   pipOf       function(pair) -> pip size
  *   gapFloor    minimum gap (log bps) for the trigger (defaults to GAP_FLOOR_BPS)
  *   flipToleranceMs  HOLD-THROUGH-BRIEF-DIPS: the opposition may lapse (go neutral, or briefly flip)
@@ -89,7 +91,8 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *                    the episode, the original behaviour). A single counter-brick that re-reverses is
  *                    bridged; a multi-day index reversal still correctly starts a new episode.
  * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
- *   favPips, favPct, gap, durationMs }], best-performing first.
+ *   favPips, favPct, gap, durationMs, rawVelPct, normVel, typHourlyPct, accelPctPerHr, status,
+ *   efficiency, qualityScore }], HIGHEST QUALITY (normVel × cleanliness) first.
  */
 function trackPerformance(opts) {
   opts = opts || {};
@@ -110,6 +113,10 @@ function trackPerformance(opts) {
   // volatile pairs from always topping the list. accelHours = the window (each side) for acceleration.
   const hourlyVolPct = (typeof opts.hourlyVolPct === 'function') ? opts.hourlyVolPct : null;
   const accelHours = opts.accelHours || 3;
+  // TREND CLEANLINESS: pricePath(pair, fromMs, toMs) -> ordered array of the pair's own closes in the
+  // window. Efficiency = |net move| ÷ total path travelled (0..1): ~1 = a straight one-direction move,
+  // near 0 = lots of back-and-forth for little net progress. Lets the rank reward CLEAN strong moves.
+  const pricePath = (typeof opts.pricePath === 'function') ? opts.pricePath : null;
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -189,23 +196,56 @@ function trackPerformance(opts) {
     else if (accelPctPerHr >= 0) status = 'strong';
     else status = 'slowing';
 
+    // ── trend cleanliness (efficiency) + quality score ───────────────────────────────────────────
+    // Efficiency = |net move| ÷ gross path over the pair's OWN closes from trigger → cutoff, in [0,1]:
+    // a near-straight move ≈ 1, a choppy move that retraced a lot ≈ small. Computed net AND gross from the
+    // SAME close array so the ratio is self-consistent and bounded. null when the path is too short.
+    let efficiency = null;
+    if (pricePath) {
+      const path = pricePath(pair, triggerMs, ms[last]);
+      if (path && path.length >= 3) {
+        let gross = 0;
+        for (let i = 1; i < path.length; i++) {
+          if (path[i - 1] > 0 && isFinite(path[i]) && isFinite(path[i - 1])) gross += Math.abs(path[i] / path[i - 1] - 1);
+        }
+        const net = (path[0] > 0) ? Math.abs(path[path.length - 1] / path[0] - 1) : 0;
+        if (gross > 0) efficiency = Math.min(1, net / gross);
+      }
+    }
+    // QUALITY = normalized velocity × trend cleanliness. normVel carries the sign (favourable vs against),
+    // efficiency (≥0) scales it down the choppier the move — so a fast CLEAN move outranks a fast choppy one
+    // of the same speed, and against-moves (negative normVel) stay negative and sort last. null if either
+    // factor is unavailable (falls back to normVel ordering below).
+    const qualityScore = (normVel != null && efficiency != null) ? normVel * efficiency : null;
+
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
       favPips, favPct, gap: gapNow, durationMs,
       rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
+      efficiency, qualityScore,
       h4Now, h4NowAligned: (h4Now === L),
     });
   });
-  // PRIMARY RANK = volatility-normalized velocity desc (moving fastest relative to its own normal). Pairs
-  // with no vol baseline (insufficient H1) sort last. Ties → raw velocity, then wider gap, then pair name.
+  // PRIMARY RANK = QUALITY score desc = normalized velocity × trend cleanliness, so a pair that moved fast
+  // RELATIVE TO ITS OWN NORMAL *and* cleanly (little retracement) leads — a bigger but choppier move ranks
+  // below it. Pairs missing the quality score (no vol baseline or no price path) fall back to normalized
+  // velocity, then raw velocity, then wider gap, then pair name. Rows with a quality score always rank
+  // above those without. Negative quality (moving against the trade) is kept and sorts last within scored.
   const cmp = (a, b) => (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
-  out.sort((a, b) => {
+  const velFallback = (a, b) => {
     const an = a.normVel == null, bn = b.normVel == null;
     if (an && bn) return ((b.rawVelPct || 0) - (a.rawVelPct || 0)) || (b.gap - a.gap) || cmp(a, b);
     if (an) return 1;
     if (bn) return -1;
     return (b.normVel - a.normVel) || ((b.rawVelPct || 0) - (a.rawVelPct || 0)) || (b.gap - a.gap) || cmp(a, b);
+  };
+  out.sort((a, b) => {
+    const aq = a.qualityScore == null, bq = b.qualityScore == null;
+    if (aq && bq) return velFallback(a, b);
+    if (aq) return 1;
+    if (bq) return -1;
+    return (b.qualityScore - a.qualityScore) || velFallback(a, b);
   });
   return out;
 }

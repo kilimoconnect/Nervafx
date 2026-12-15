@@ -536,7 +536,7 @@
     host.appendChild(head);
     var wrap=document.createElement('div'); wrap.className='pairrank';
     if(!rows.length){ wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.</div>'; host.appendChild(wrap); return; }
-    var maxNV=0.5, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.normVel||0); if(a>maxNV)maxNV=a; if(r.h4NowAligned)nH4++; });
+    var maxQ=0, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.qualityScore!=null?r.qualityScore:0); if(a>maxQ)maxQ=a; if(r.h4NowAligned)nH4++; }); if(maxQ<=0)maxQ=1;
     // status → badge label + css class (strong/slowing/negative/positive)
     function statusBadge(s){
       if(s==='strong')   return '<span class="pstat strong" title="Profitable and not decelerating">⚡ Strong</span>';
@@ -544,17 +544,19 @@
       if(s==='negative') return '<span class="pstat negative" title="Price is moving against the trade direction">✕ Against</span>';
       return '<span class="pstat positive" title="Profitable; acceleration not available from the loaded history">• Positive</span>';
     }
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by normalized velocity (speed vs the pair’s own normal)</span></h3>';
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by QUALITY = speed-vs-own-normal × trend cleanliness</span></h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
       +'<th class="num" title="Move in the trade direction since the trigger (percent; pips in the tooltip) — green favourable, red adverse">Move&nbsp;%</th>'
       +'<th class="num" title="Raw velocity = move% ÷ weekend-excluded elapsed hours (percent per hour, signed)">Vel&nbsp;%/h</th>'
-      +'<th class="num" title="PRIMARY RANK — Normalized velocity = raw velocity ÷ the pair’s typical hourly movement (avg |H1 return| over ~20 trading days). 2.4× = moving ~2.4× its usual hourly pace. Negative = moving against; sorts last.">Norm&nbsp;Vel</th>'
+      +'<th class="num" title="Factor 1 — Normalized velocity = raw velocity ÷ the pair’s typical hourly movement (avg |H1 return| over ~20 trading days). 2.4× = moving ~2.4× its usual hourly pace. Negative = moving against.">Norm&nbsp;Vel</th>'
+      +'<th class="num" title="Factor 2 — Trend cleanliness = |net move| ÷ total distance travelled since the trigger (0–100%). High = a near-straight one-direction move; low = choppy back-and-forth for little net gain.">Clean</th>'
+      +'<th class="num" title="PRIMARY RANK — Quality = Normalized velocity × Trend cleanliness. Rewards a pair moving fast for its own norm AND cleanly; a bigger but choppier move ranks below. Negative = moving against; sorts last.">Quality</th>'
       +'<th class="num" title="Acceleration = last-3h velocity − prior-3h velocity, from the pair’s own price path (↑ gaining / ↓ losing momentum)">Accel</th>'
       +'<th title="Strong = profitable and not decelerating · Slowing = profitable but decelerating · Against = moving against the trade">Status</th>'
       +'<th class="num" title="Signed relative-strength gap since the setup began (log basis points)">Gap</th>'
-      +'<th style="width:14%" title="Normalized-velocity magnitude (× typical)">&nbsp;</th></tr></thead><tbody>';
+      +'<th style="width:14%" title="Quality-score magnitude">&nbsp;</th></tr></thead><tbody>';
     rows.forEach(function(r,i){
       var disp=r.pair.replace('_','/');
       var ls=' <span class="lstag '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'LONG':'SHORT')+'</span>';
@@ -568,24 +570,30 @@
       var vel=(r.rawVelPct==null)?'—':((r.rawVelPct>=0?'+':'')+Number(r.rawVelPct).toFixed(3)+'%/h');
       var nvCol=(r.normVel==null)?'var(--muted)':(r.normVel>=0?'var(--up)':'var(--dn)');
       var nv=(r.normVel==null)?'<span title="insufficient H1 history for a volatility baseline">—</span>':((r.normVel>=0?'':'−')+Math.abs(r.normVel).toFixed(2)+'×');
+      // trend cleanliness (efficiency) as a percentage; quality = the primary score (normVel × cleanliness)
+      var eff=(r.efficiency==null)?'<span title="price path too short">—</span>':(Math.round(r.efficiency*100)+'%');
+      var qCol=(r.qualityScore==null)?'var(--muted)':(r.qualityScore>=0?'var(--up)':'var(--dn)');
+      var q=(r.qualityScore==null)?'<span title="needs a volatility baseline and a price path">—</span>':((r.qualityScore>=0?'':'−')+Math.abs(r.qualityScore*100).toFixed(1));
       var accel=(r.accelPctPerHr==null)?'—':((r.accelPctPerHr>=0?'↑ +':'↓ −')+Math.abs(r.accelPctPerHr).toFixed(3)+'%/h');
       var accCol=(r.accelPctPerHr==null)?'var(--muted)':(r.accelPctPerHr>=0?'var(--up)':'var(--dn)');
-      var barw=Math.max(3,Math.round(Math.abs(r.normVel||0)/maxNV*100));
-      var barCol=(r.normVel==null||r.normVel<0)?'var(--dn)':'var(--up)';
+      var barw=Math.max(3,Math.round(Math.abs(r.qualityScore||0)/maxQ*100));
+      var barCol=(r.qualityScore==null||r.qualityScore<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(r.h4NowAligned?' class="h4row"':'')+'><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+disp+ls+h4b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
         +'<td class="num" style="color:'+col+'">'+vel+'</td>'
-        +'<td class="num" style="color:'+nvCol+';font-weight:800">'+nv+'</td>'
+        +'<td class="num" style="color:'+nvCol+'">'+nv+'</td>'
+        +'<td class="num">'+eff+'</td>'
+        +'<td class="num" style="color:'+qCol+';font-weight:800">'+q+'</td>'
         +'<td class="num" style="color:'+accCol+'">'+accel+'</td>'
         +'<td>'+statusBadge(r.status)+'</td>'
         +'<td class="num">'+((r.gap>=0?'+':'')+Number(r.gap||0).toFixed(1))+'</td>'
         +'<td><span class="bar" style="width:'+barw+'%;background:'+barCol+'"></span></td></tr>';
     });
     h+='</tbody></table>';
-    h+='<div class="sub" style="margin-top:6px">Ranked by <b>normalized velocity</b> = (move% ÷ weekend-excluded elapsed hours) ÷ the pair’s typical hourly movement (avg |H1 return|, ~20 trading days) — how fast it’s moving <b>relative to its own normal</b>, so volatile pairs don’t automatically top the list. <b>Accel</b> compares the last 3h vs the prior 3h. Highest velocity is <b>not</b> a buy signal — a fast pair can already be overextended. UNVALIDATED research.</div>';
+    h+='<div class="sub" style="margin-top:6px">Ranked by <b>Quality</b> = <b>Norm Vel</b> × <b>Clean</b>. <b>Norm Vel</b> = (move% ÷ weekend-excluded elapsed hours) ÷ the pair’s typical hourly movement (avg |H1 return|, ~20 trading days) — speed <b>relative to its own normal</b>. <b>Clean</b> = |net move| ÷ total distance travelled since the trigger — a near-straight move ≈100%, choppy back-and-forth is low. So a pair that moved fast for its norm <b>and</b> cleanly leads a bigger but choppier move. <b>Accel</b> compares the last 3h vs the prior 3h. A high score is <b>not</b> a buy signal — a fast, clean pair can already be overextended. UNVALIDATED research.</div>';
     wrap.innerHTML=h; host.appendChild(wrap);
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }

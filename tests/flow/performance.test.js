@@ -221,3 +221,40 @@ test('status: accelerating price → strong; decelerating → slowing (accelerat
   assert.ok(slow.favPct > 0 && slow.accelPctPerHr < 0, 'losing momentum');
   assert.strictEqual(slow.status, 'slowing');
 });
+
+test('ranking is by QUALITY = normVel × cleanliness: same velocity, the CLEANER move ranks first', () => {
+  const s = upDownSeries();
+  s.GBP = { ms: msB, pp: msB.map((_, i) => +(i * 0.10).toFixed(4)), dir: msB.map(() => 'up'), formDir: msB.map(() => 'up') };
+  s.JPY = { ms: msB, pp: msB.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msB.map(() => 'down'), formDir: msB.map(() => 'down') };
+  // Identical favourable ENDPOINTS and vol baseline for both pairs → identical normalized velocity;
+  // only the PATH SHAPE differs, so Quality is decided purely by trend cleanliness.
+  const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
+  const gates = {
+    dailyByBar: { EUR_USD: msB.map(() => 'up'), GBP_JPY: msB.map(() => 'up') },
+    bosByBar: { EUR_USD: msB.map(() => ({ h1: null, h4: 'up' })), GBP_JPY: msB.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msB.map(() => 'up'), GBP_JPY: msB.map(() => 'up') },
+  };
+  // EUR_USD walks a straight line (clean); GBP_JPY reaches the SAME endpoints but zig-zags hard (choppy).
+  const pricePath = (pair, from, to) => {
+    const idx = msB.map((m, i) => ({ m, i })).filter((x) => x.m >= from && x.m <= to).map((x) => x.i);
+    if (pair === 'EUR_USD') return idx.map((i) => 1.1000 + i * 0.0010);
+    return idx.map((i, k) => (k === 0 || k === idx.length - 1) ? (1.1000 + i * 0.0010) : (1.1000 + i * 0.0010 + (k % 2 ? 0.02 : -0.02)));
+  };
+  const rows = trackPerformance({ series: s, pairs: ['EUR_USD', 'GBP_JPY'], priceAt: price, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, ...gates });
+  assert.strictEqual(rows.length, 2);
+  assert.ok(Math.abs(rows[0].normVel - rows[1].normVel) < 1e-9, 'identical normalized velocity — only the path shape differs');
+  assert.strictEqual(rows[0].pair, 'EUR_USD', 'the cleaner (straighter) move wins on quality');
+  assert.ok(rows[0].efficiency > rows[1].efficiency, 'cleaner path → higher efficiency');
+  assert.ok(rows[0].efficiency <= 1 && rows[1].efficiency >= 0, 'efficiency bounded 0..1');
+  assert.ok(rows[0].qualityScore > rows[1].qualityScore, 'quality = normVel × efficiency orders the cleaner move first');
+});
+
+test('efficiency null (no pricePath) → quality null → falls back to normalized-velocity ordering', () => {
+  const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
+  const r = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: price, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, ...gatesAllOn('EUR_USD') })[0];
+  assert.strictEqual(r.efficiency, null, 'no price path → no cleanliness');
+  assert.strictEqual(r.qualityScore, null, 'no quality score without cleanliness');
+  assert.ok(r.normVel > 0, 'row still produced and still velocity-ranked via the fallback');
+});

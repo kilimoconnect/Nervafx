@@ -946,6 +946,13 @@ module.exports = async function handler(req, res) {
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms <= atMs) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
         return ans >= 0 ? arr[ans].close : null;
       };
+      // Ordered closes in [fromMs, toMs] for the trend-cleanliness (efficiency) factor.
+      const pricePath = (pair, fromMs, toMs) => {
+        const arr = closeByPair[pair]; if (!arr || !arr.length) return null;
+        const out = [];
+        for (let i = 0; i < arr.length; i++) { const m = arr[i].ms; if (m < fromMs) continue; if (m > toMs) break; out.push(arr[i].close); }
+        return out;
+      };
       // Volatility baseline per pair = average ABSOLUTE hourly % return over the trailing ~20 trading days
       // of COMPLETED H1 candles (≈28 calendar days ⊇ 20 trading days), computed at the cutoff. Used to
       // volatility-normalize velocity so naturally volatile pairs (JPY crosses) don't dominate the rank.
@@ -963,7 +970,7 @@ module.exports = async function handler(req, res) {
         }
         return nR >= VOL_MIN_RETURNS ? (s / nR) * 100 : null;                              // avg |hourly %|
       };
-      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3 });
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3 });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const list = rows.map((r) => ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
@@ -972,6 +979,8 @@ module.exports = async function handler(req, res) {
         gap: Math.round(r.gap * 10) / 10, durationMs: r.durationMs,
         rawVelPct: r3(r.rawVelPct), normVel: r.normVel == null ? null : Math.round(r.normVel * 100) / 100,
         typHourlyPct: r3(r.typHourlyPct), accelPctPerHr: r3(r.accelPctPerHr), status: r.status,
+        efficiency: r.efficiency == null ? null : Math.round(r.efficiency * 1000) / 1000,
+        qualityScore: r.qualityScore == null ? null : Math.round(r.qualityScore * 1000) / 1000,
         entryStep: entrySteps[r.pair] || null,
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned,
       }));
@@ -979,9 +988,9 @@ module.exports = async function handler(req, res) {
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         rows: list,
-        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'normVel', volLookbackDays: 20, accelHours: 3 },
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'qualityScore', rankFactors: ['normVel', 'efficiency'], volLookbackDays: 20, accelHours: 3 },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). RANKED by TIME-ADJUSTED MOMENTUM: Normalized Velocity = (move% ÷ weekend-excluded elapsed hours) ÷ the pair\'s typical hourly movement (average absolute H1 return over the trailing ~20 trading days), so a pair is ranked by how fast it is moving RELATIVE TO ITS OWN NORMAL, not by raw pips — e.g. 2.4× means ~2.4 times its usual hourly pace. Negative velocity (moving against the trade) is kept and ranks last. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (profitable, not decelerating) · Slowing (profitable, decelerating) · Negative (against). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — highest velocity is NOT a buy signal (a pair can be fast yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
+        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). RANKED by QUALITY = Normalized Velocity × Trend Cleanliness. Normalized Velocity = (move% ÷ weekend-excluded elapsed hours) ÷ the pair\'s typical hourly movement (average absolute H1 return over the trailing ~20 trading days) — how fast it is moving RELATIVE TO ITS OWN NORMAL, not raw pips. Trend Cleanliness (efficiency, 0–1) = |net move| ÷ total distance travelled over the pair\'s own closes since the trigger — ~1 is a near-straight one-direction move, low is choppy back-and-forth for little net gain. So a pair that moved fast for its own norm AND cleanly ranks above a bigger but choppier move. Negative velocity (moving against the trade) is kept and ranks last. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (profitable, not decelerating) · Slowing (profitable, decelerating) · Negative (against). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
       });
     }
 
