@@ -286,6 +286,44 @@ test('windowMs: ranking uses the trailing window — a recent mover beats one th
   assert.strictEqual(eur.qualityScore, null, 'a flat recent window → no velocity/cleanliness → no quality → sorts last');
 });
 
+test('combinedScore blends overall pace × recent quality; a pair strong on BOTH outranks one strong on only one', () => {
+  const M15c = 15 * 60 * 1000, Nc = 100;
+  const msC = Array.from({ length: Nc }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15c);
+  const up = () => 'up', dn = () => 'down';
+  const mk = () => ({
+    EUR: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    USD: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+    GBP: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    JPY: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+  });
+  // EUR_USD: steady straight climb the WHOLE trade (good overall AND cleanly moving recently).
+  // GBP_JPY: big early climb then DEAD FLAT for the last 24h (good overall pace, but quiet/none now).
+  const cut = msC[Nc - 1];
+  const priceFn = (pair, atMs) => {
+    const i = msC.indexOf(atMs); if (i < 0) return null;
+    if (pair === 'EUR_USD') return +(1.1000 + i * 0.0010).toFixed(5);
+    if (pair === 'GBP_JPY') return +(1.1000 + Math.min(i, Nc - 1 - 96) * 0.0010 * 25).toFixed(5); // all the move in the first 4 bars, then flat
+    return null;
+  };
+  const pricePath = (pair, from, to) => msC.filter((m) => m >= from && m <= to).map((m) => priceFn(pair, m));
+  const gates = {
+    dailyByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+    bosByBar: { EUR_USD: msC.map(() => ({ h1: null, h4: 'up' })), GBP_JPY: msC.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+  };
+  const rows = trackPerformance({ series: mk(), pairs: ['EUR_USD', 'GBP_JPY'], priceAt: priceFn, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, windowMs: 24 * 3600000, ...gates });
+  assert.strictEqual(rows.length, 2);
+  const eur = rows.find((r) => r.pair === 'EUR_USD'), gj = rows.find((r) => r.pair === 'GBP_JPY');
+  assert.ok(eur.overallNormVel > 0 && gj.overallNormVel > 0, 'both are good overall trades');
+  assert.strictEqual(rows[0].pair, 'EUR_USD', 'strong on BOTH factors ranks first');
+  assert.strictEqual(gj.qualityScore, null, 'GBP_JPY stalled over the last 24h → no recent quality');
+  assert.strictEqual(gj.combinedScore, null, 'so its combined score is null → pulled to the bottom despite a strong overall trade');
+  // combined is the signed geometric mean of the two factors
+  assert.ok(eur.combinedScore > 0 && Math.abs(eur.combinedScore - Math.sqrt(eur.overallNormVel * eur.qualityScore)) < 1e-9,
+    'combined = √(overall × recent) when both positive');
+});
+
 test('efficiency null (no pricePath) → quality null → falls back to normalized-velocity ordering', () => {
   const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
   const r = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: price, pipOf: () => 0.0001,

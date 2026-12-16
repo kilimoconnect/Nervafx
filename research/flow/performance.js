@@ -95,9 +95,10 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *                    bridged; a multi-day index reversal still correctly starts a new episode.
  * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
  *   favPips, favPct, gap, durationMs, rawVelPct, normVel, typHourlyPct, accelPctPerHr, status,
- *   efficiency, qualityScore, windowMovePct, windowHours }], HIGHEST QUALITY (normVel × cleanliness,
- *   over the ranking window) first. rawVelPct/normVel/efficiency/qualityScore are measured over windowMs
- *   when set; windowMovePct/windowHours describe that window (null when windowMs=0).
+ *   efficiency, qualityScore, overallNormVel, combinedScore, windowMovePct, windowHours }], HIGHEST
+ *   COMBINED first. combinedScore = signed geometric mean of overallNormVel (since-trigger pace) and
+ *   qualityScore (recent window velocity × cleanliness). rawVelPct/normVel/efficiency/qualityScore are
+ *   measured over windowMs when set; windowMovePct/windowHours describe that window (null when windowMs=0).
  */
 function trackPerformance(opts) {
   opts = opts || {};
@@ -233,6 +234,22 @@ function trackPerformance(opts) {
     // of the same speed, and against-moves (negative normVel) stay negative and sort last. null if either
     // factor is unavailable (falls back to normVel ordering below).
     const qualityScore = (normVel != null && efficiency != null) ? normVel * efficiency : null;
+    // ── OVERALL pace (the "old way") + COMBINED score ────────────────────────────────────────────
+    // Overall normalized velocity = the WHOLE-trade pace: favourable move ÷ weekend-excluded elapsed
+    // hours since the trigger ÷ the pair's typical hourly movement. Answers "how good is the whole trade,
+    // time-adjusted" (independent of the recent window).
+    const overallHours = durationMs / 3600000;
+    const overallVelPct = overallHours > 0 ? favPct / overallHours : null;
+    const overallNormVel = (overallVelPct != null && typV && typV > 0) ? overallVelPct / typV : null;
+    // COMBINED = a balanced blend (signed geometric mean) of the overall pace and the recent window
+    // quality (qualityScore = recent velocity × directional consistency). A pair must score on BOTH to
+    // rank high: a strong trade that has stalled is pulled down, and a recent spike on a weak trade too.
+    // Sign-aware — moving against (overall OR recently) makes it negative and sorts last.
+    let combinedScore = null;
+    if (overallNormVel != null && qualityScore != null) {
+      const sgn = (overallNormVel >= 0 && qualityScore >= 0) ? 1 : -1;
+      combinedScore = sgn * Math.sqrt(Math.abs(overallNormVel * qualityScore));
+    }
     // Status reflects the ranking basis (the recent window when set, else the overall trade) + acceleration.
     const perfPct = (basisPct != null) ? basisPct : favPct;
     let status;
@@ -246,16 +263,16 @@ function trackPerformance(opts) {
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
       favPips, favPct, gap: gapNow, durationMs,
       rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
-      efficiency, qualityScore,
+      efficiency, qualityScore, overallNormVel, combinedScore,
       windowMovePct, windowHours: (windowMs > 0 ? measHours : null),
       h4Now, h4NowAligned: (h4Now === L),
     });
   });
-  // PRIMARY RANK = QUALITY score desc = normalized velocity × trend cleanliness, so a pair that moved fast
-  // RELATIVE TO ITS OWN NORMAL *and* cleanly (little retracement) leads — a bigger but choppier move ranks
-  // below it. Pairs missing the quality score (no vol baseline or no price path) fall back to normalized
-  // velocity, then raw velocity, then wider gap, then pair name. Rows with a quality score always rank
-  // above those without. Negative quality (moving against the trade) is kept and sorts last within scored.
+  // PRIMARY RANK = COMBINED score desc = a balanced blend of the OVERALL (since-trigger) pace and the
+  // RECENT (window) quality, so a pair must be both a good whole-trade AND still moving cleanly now to lead.
+  // Pairs missing the combined score fall back to the recent quality, then normalized velocity, then raw
+  // velocity, then wider gap, then pair name. Scored rows rank above unscored. Negative (moving against,
+  // overall or recently) is kept and sorts last within the scored group.
   const cmp = (a, b) => (a.pair < b.pair ? -1 : a.pair > b.pair ? 1 : 0);
   const velFallback = (a, b) => {
     const an = a.normVel == null, bn = b.normVel == null;
@@ -264,12 +281,19 @@ function trackPerformance(opts) {
     if (bn) return -1;
     return (b.normVel - a.normVel) || ((b.rawVelPct || 0) - (a.rawVelPct || 0)) || (b.gap - a.gap) || cmp(a, b);
   };
-  out.sort((a, b) => {
+  const qualFallback = (a, b) => {
     const aq = a.qualityScore == null, bq = b.qualityScore == null;
     if (aq && bq) return velFallback(a, b);
     if (aq) return 1;
     if (bq) return -1;
     return (b.qualityScore - a.qualityScore) || velFallback(a, b);
+  };
+  out.sort((a, b) => {
+    const ac = a.combinedScore == null, bc = b.combinedScore == null;
+    if (ac && bc) return qualFallback(a, b);
+    if (ac) return 1;
+    if (bc) return -1;
+    return (b.combinedScore - a.combinedScore) || qualFallback(a, b);
   });
   return out;
 }
