@@ -57,29 +57,32 @@ module.exports = async function handler(req, res) {
       return res.json({ ok: true, recipients: data || [] });
     }
 
-    // Send a test BoS email to the active recipients — uses the current BoS pairs if any, otherwise a
-    // clearly-marked sample so the format is visible. Does NOT write bos_alert_log, so a real alert for
-    // the same pair still fires normally today. Uses the SAME alertable set as the live alert path.
+    // Send a TEST of the Pair-Performance top-3 email to the active recipients — uses the current live
+    // board if available, otherwise a clearly-marked sample so the format is visible. Does NOT touch
+    // flow_perf_top_state, so the real top-3-change alert still fires normally.
     if (req.method === 'POST' && body.action === 'test') {
-      const { computeCompareData } = require('./inverted-flow');
-      const { alertable } = require('../research/flow/ranking');
-      const { sendBulk, bosAlertEmail } = require('../src/emailService');
+      const { computePerformanceData } = require('./inverted-flow');
+      const { sendBulk, perfTopEmail } = require('../src/emailService');
 
       const { data: recRows } = await sb.from('bos_alert_recipients').select('email').eq('active', true);
       const recipients = [...new Set((recRows || []).map((r) => String(r.email || '').trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))];
       if (!recipients.length) return res.status(400).json({ ok: false, error: 'No active recipients to send to' });
 
       const asOfMs = Date.now();
-      const cd = await computeCompareData(sb, { view: 'compare' }, asOfMs);
-      const live = cd.available ? alertable((cd.pairSpeed && cd.pairSpeed.rows) || cd.pairRowsGated || cd.pairRows) : [];
-      const pairs = live.length ? live : [{ pair: 'EUR_USD', direction: 'up', strong: 'EUR', weak: 'USD', gap: 0, relative: 1.0, daily: 'up', sources: ['H4'], entryDir: 'up' }];
-      const asOfUtc = new Date(cd.available ? cd.cutoffMs : asOfMs).toISOString();
+      const data = await computePerformanceData(sb, { view: 'performance' }, asOfMs, 'close');
+      const live = (data && data.available !== false && Array.isArray(data.rows)) ? data.rows : [];
+      const rows = live.length ? live : [
+        { pair: 'AUD_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'AUD', netBricks: 13, renkoUp: 16, renkoDn: 3, h4NowAligned: true, lastCloseInTrend: true },
+        { pair: 'AUD_NZD', dir: 'down', leanUp: false, strong: 'NZD', weak: 'AUD', netBricks: 11, renkoUp: 17, renkoDn: 6, h4NowAligned: false, lastCloseInTrend: true },
+        { pair: 'GBP_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'GBP', netBricks: 10, renkoUp: 17, renkoDn: 7, h4NowAligned: true, lastCloseInTrend: true },
+      ];
+      const asOfUtc = new Date((data && data.asOfUtc) ? Date.parse(data.asOfUtc) : asOfMs).toISOString();
 
-      const tpl = bosAlertEmail({ asOfUtc, pairs, directionShifts: (cd.directionShifts || []) });
+      const tpl = perfTopEmail({ asOfUtc, rows, prevTop: [] });
       tpl.subject = '[TEST] ' + tpl.subject + (live.length ? '' : ' (sample)');
       const result = await sendBulk(recipients, tpl, { force: true });
       const sent = Array.isArray(result) && result.length > 0;
-      return res.json({ ok: true, test: true, live: live.length > 0, pairs: pairs.length, recipients: recipients.length, sent });
+      return res.json({ ok: true, test: true, live: live.length > 0, pairs: rows.length, recipients: recipients.length, sent });
     }
 
     if (req.method === 'POST') {

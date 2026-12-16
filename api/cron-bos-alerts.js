@@ -1,20 +1,22 @@
 'use strict';
 
 /**
- * GET /api/cron-bos-alerts — standalone trigger for the Inverted Flow BoS email alert.
+ * GET /api/cron-bos-alerts — trigger for the Inverted Flow Pair-Performance TOP-3 CHANGE email alert.
  *
- * The alert normally fires automatically from api/cron-backtest-sync (it piggybacks the candle sync,
- * so no separate schedule or secret is needed). This endpoint remains for manual/dry runs and as an
- * option if you prefer a dedicated cron-job.org job.
+ * (Kept at this path so the existing cron-job.org / vercel.json schedule keeps firing.) The alert also
+ * runs from the main pipeline (run-pipeline) and candle-sync; the flow_perf_top_state table de-dups, so
+ * this extra trigger only ever sends when the top-3 SET changes. Emails list all tracked pairs with
+ * their H4-BoS and last-closed-candle status, exactly as the Pair Performance page shows.
  *
  * Auth: Vercel Cron header or CRON_SECRET bearer token.
- * Query: ?dry=1 compute only (no send, no log); ?asOf=<ms|ISO> replay a past cutoff.
+ * Query: ?dry=1 compute only (no send, no log); ?asOf=<ms|ISO> replay a past cutoff; ?force=1 send
+ *        even if the top-3 set is unchanged (for testing).
  *
  * Research/notification only — no orders, no buy/sell signal, no profitability claim.
  */
 
 const { getClient } = require('./_db');
-const { runBosAlerts } = require('../src/bosAlerts');
+const { runPerfTopAlerts } = require('../src/perfTopAlerts');
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -35,15 +37,16 @@ module.exports = async function handler(req, res) {
 
   const q = req.query || {};
   const dry = q.dry === '1' || q.dry === 'true';
+  const force = q.force === '1' || q.force === 'true';
   const asOfMs = q.asOf ? (/^\d+$/.test('' + q.asOf) ? parseInt(q.asOf, 10) : Date.parse(q.asOf)) : undefined;
 
   try {
     const sb = getClient();
-    const out = await runBosAlerts(sb, { asOfMs, dry, source: 'dedicated-cron' });
+    const out = await runPerfTopAlerts(sb, { asOfMs, dry, force, source: 'dedicated-cron' });
     return res.json(out);
   } catch (e) {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });
   }
 };
 
-module.exports.maxDuration = 120;
+module.exports.maxDuration = 300;

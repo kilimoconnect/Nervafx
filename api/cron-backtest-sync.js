@@ -157,31 +157,19 @@ module.exports = async function handler(req, res) {
   let totalCandles = 0;
   let errors = 0;
 
-  // Fire Inverted Flow BoS email alerts FIRST — before the long candle-sync loop consumes the
-  // function's time budget. Previously this piggybacked the END of the sync behind a `<200s` guard,
-  // but the M5+M15+H1 × 28 sync routinely exceeds 200s, so the alert was skipped on nearly every run
-  // ("sync near deadline") and no automatic server-side trigger ever executed. Running it up front
-  // guarantees it fires every cycle on this already-alive 15-min cron. It evaluates the latest
-  // completed M15 already in the DB from the previous cycle (≤15 min old) — fine for a notification.
-  // Always non-fatal: a BoS failure must never affect the candle sync.
-  let bosAlerts = null;
+  // Fire the Pair-Performance TOP-3 CHANGE email alert FIRST — before the long candle-sync loop
+  // consumes the function's time budget. It emails ONLY when the SET of the top-3 pairs on the Pair
+  // Performance page changes; the state table dedups across ticks and across the other triggers
+  // (GHA updater, run-pipeline), so running it here as well is safe. It evaluates the latest completed
+  // M15 already in the DB from the previous cycle (≤15 min old) — fine for a notification.
+  // Always non-fatal: an alert failure must never affect the candle sync.
+  let perfAlerts = null;
   try {
-    const { runBosAlerts } = require('../src/bosAlerts');
-    bosAlerts = await runBosAlerts(sb, { source: 'candle-sync' });
+    const { runPerfTopAlerts } = require('../src/perfTopAlerts');
+    perfAlerts = await runPerfTopAlerts(sb, { source: 'candle-sync' });
   } catch (e) {
-    bosAlerts = { ok: false, error: String((e && e.message) || e) };
-    console.error('[BT-SYNC] BoS alerts error:', (e && e.message) || e);
-  }
-
-  // Currency DIRECTION-SHIFT alert — a SEPARATE alert (last 3 Renko bricks turned), on the same trigger.
-  // Independent of the BoS alert and of the candle sync; always non-fatal.
-  let shiftAlerts = null;
-  try {
-    const { runShiftAlerts } = require('../src/shiftAlerts');
-    shiftAlerts = await runShiftAlerts(sb, { source: 'candle-sync' });
-  } catch (e) {
-    shiftAlerts = { ok: false, error: String((e && e.message) || e) };
-    console.error('[BT-SYNC] shift alerts error:', (e && e.message) || e);
+    perfAlerts = { ok: false, error: String((e && e.message) || e) };
+    console.error('[BT-SYNC] perf-top alerts error:', (e && e.message) || e);
   }
 
   // Append the persisted continuous inverted-flow index (sql/037) — the project uses the external
@@ -248,8 +236,7 @@ module.exports = async function handler(req, res) {
     errors,
     elapsed: `${elapsed}s`,
     details: log,
-    bosAlerts,
-    shiftAlerts,
+    perfAlerts,
     flowIndex,
   });
 };

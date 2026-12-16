@@ -1599,10 +1599,74 @@ function directionShiftEmail(data) {
   };
 }
 
+// ── Inverted Flow: Pair-Performance TOP-3 CHANGE alert ───────────────────────────────────────
+// Fires only when the SET of the top-3 pairs on the Pair Performance page changes. The body lists
+// EVERY tracked pair with its H4-BoS (blue) and last-closed-candle-in-trend (amber) status, exactly
+// as the page shows at that moment, with the top-3 marked. No orders, no buy/sell signal.
+// data = { asOfUtc, rows:[{pair,leanUp,strong,weak,netBricks,curRun,renkoUp,renkoDn,h4NowAligned,lastCloseInTrend}], prevTop:[...] }
+function perfTopEmail(data) {
+  const rows = (data && data.rows) || [];
+  const prevTop = (data && data.prevTop) || [];
+  const disp = (p) => String(p).replace('_', '/');
+  const top3 = rows.slice(0, 3);
+
+  // Per-pair status badge — mirrors the page: H4 BoS now (blue) OR last candle closed in-trend (amber).
+  const badge = (r) => {
+    const arrow = r.leanUp ? '▲' : '▼';
+    if (r.h4NowAligned) return `<span style="color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">H4 BoS ${arrow}</span>`;
+    if (r.lastCloseInTrend === true) return `<span style="color:#fbbf24;background:rgba(240,185,11,0.14);border:1px dashed rgba(240,185,11,0.8);border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">last close ${arrow}</span>`;
+    return `<span style="color:#475569;font-size:11px;margin-left:8px">—</span>`;
+  };
+
+  const rowHtml = rows.map((r, i) => {
+    const up = !!r.leanUp;
+    const color = up ? '#22c55e' : '#ef4444';
+    const frame = r.h4NowAligned ? '#3b82f6' : (r.lastCloseInTrend === true ? '#f59e0b' : '#334155');
+    const bg = (i < 3) ? 'rgba(148,163,184,0.10)' : '#0f172a';
+    const net = (r.netBricks == null) ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks));
+    const bricks = (r.renkoUp == null) ? '' : `<span style="color:#64748b;font-size:11px;margin-left:8px">${r.renkoUp}/${r.renkoDn} bricks</span>`;
+    return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:9px 14px;margin:5px 0">
+      <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
+      <span style="color:${color};font-weight:800;font-size:15px;margin-left:8px">${up ? '▲' : '▼'} ${disp(r.pair)}</span>
+      <span style="color:#94a3b8;font-size:12px;margin-left:8px">${up ? 'LONG' : 'SHORT'} · ${r.strong || ''} buy ▸ ${r.weak || ''} sell</span>
+      <span style="color:#e2e8f0;font-size:12px;font-weight:700;margin-left:8px">net ${net}</span>${bricks}${badge(r)}
+    </div>`;
+  }).join('');
+
+  // Concise grouped summary for the two highlight states.
+  const bosPairs = rows.filter((r) => r.h4NowAligned).map((r) => `${disp(r.pair)} ${r.leanUp ? '▲' : '▼'}`);
+  const closePairs = rows.filter((r) => !r.h4NowAligned && r.lastCloseInTrend === true).map((r) => `${disp(r.pair)} ${r.leanUp ? '▲' : '▼'}`);
+
+  const topLabel = top3.map((r) => `${disp(r.pair)} ${r.leanUp ? '▲' : '▼'}`);
+  const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
+  const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
+  const subject = `NervaFX — top 3 changed: ${topLabel.join(', ') || '—'} · ${_eatHm} EAT`;
+
+  return {
+    subject,
+    html: baseLayout(`
+      <h2>Pair Performance — top 3 changed</h2>
+      <p class="sub">${_fmtEat(data.asOfUtc)} · ranked by net Renko bricks over the last 48h${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}</p>
+      <div class="section">
+        <div class="section-label">Top 3 now</div>
+        ${top3.map((r, i) => `<div style="padding:6px 0;color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)} <span style="color:#94a3b8;font-size:12px;font-weight:600">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))}</span></div>`).join('')}
+      </div>
+      <div class="section">
+        <div class="section-label">All tracked pairs — BoS &amp; last-candle status</div>
+        <p style="color:#94a3b8;font-size:12px;margin:0 0 10px">H4 BoS now: ${bosPairs.length ? bosPairs.join(', ') : 'none'}. &nbsp;Last candle closed in-trend (no BoS yet): ${closePairs.length ? closePairs.join(', ') : 'none'}.</p>
+        ${rowHtml || '<p style="color:#94a3b8">No pair is currently tracked.</p>'}
+      </div>
+      <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=performance">Open Pair Performance →</a></p>
+      <p class="sm" style="text-align:center">You are getting this because the <b>top three pairs</b> on the Pair Performance page just changed (a pair entered or left the top 3). Pairs are ranked by <b>net Renko bricks over the last 48h</b> — in-trend minus counter-trend bricks, with the brick size calibrated to each pair's own recent movement. A <b>blue “H4 BoS”</b> badge marks a pair with a trend-direction H4 break of structure right now; an <b>amber “last close”</b> badge marks a pair with no H4 BoS yet whose most recent completed candle closed in the trade direction (early in-trend momentum). UNVALIDATED research — not a trade recommendation, not an order, fill, or profitability claim. Apply your own risk management.</p>
+    `),
+  };
+}
+
 module.exports = {
   sendEmail,
   sendBulk,
   baseLayout,
+  perfTopEmail,
   bosAlertEmail,
   directionShiftEmail,
   confirmationEmail,

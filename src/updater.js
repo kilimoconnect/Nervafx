@@ -17,10 +17,8 @@ const { generateMarketNarrative }        = require('./narrativeEngine');
 const { calculateFlowPerformance }       = require('./flowPerformance');
 const { calculateLatestVolumeAnalysis }  = require('./volumeAnalysis');
 const { calculateM15Energy }           = require('./m15Energy');
-const { checkAudNzdAlerts }             = require('./audnzdAlerts');
 const { storeStructureSnapshots }      = require('./structureSnapshot');
-const { runBosAlerts }                 = require('./bosAlerts');
-const { runShiftAlerts }               = require('./shiftAlerts');
+const { runPerfTopAlerts }             = require('./perfTopAlerts');
 
 const PARALLEL = 7; // instruments fetched in parallel (OANDA rate-limit safe)
 
@@ -162,9 +160,7 @@ async function hourlyUpdate() {
   await step('journal',             () => writeJournalEntry());
   await step('outcomes',         () => runOutcomeReviews());
   await step('structure_engine', () => storeStructureSnapshots(supabase));
-  await step('audnzd_alerts',    () => checkAudNzdAlerts(supabase));
-  await step('bos_alerts',       () => runBosAlerts(supabase, { source: 'gha-hourly' }));
-  await step('shift_alerts',     () => runShiftAlerts(supabase, { source: 'gha-hourly' }));
+  await step('perf_top_alerts',  () => runPerfTopAlerts(supabase, { source: 'gha-hourly' }));
 
   console.log('[UPDATE] Complete.');
   return { status: 'CLEAN', check };
@@ -196,9 +192,7 @@ async function m15Update() {
   await step('spreads',           () => calculateLatestSpreads());
   await step('m15_energy',        () => calculateM15Energy());
   await step('flow_perf',         () => calculateFlowPerformance());
-  await step('audnzd_alerts',     () => checkAudNzdAlerts(supabase));
-  await step('bos_alerts',        () => runBosAlerts(supabase, { source: 'gha-m15' }));
-  await step('shift_alerts',      () => runShiftAlerts(supabase, { source: 'gha-m15' }));
+  await step('perf_top_alerts',   () => runPerfTopAlerts(supabase, { source: 'gha-m15' }));
 
   console.log('[M15-UPDATE] Complete.');
   return { status: 'OK' };

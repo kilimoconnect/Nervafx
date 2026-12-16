@@ -26,7 +26,7 @@ const { runOutcomeReviews }              = require('../src/outcomeReview');
 const { calculateLatestVolumeAnalysis } = require('../src/volumeAnalysis');
 const { calculateFlowPerformance }     = require('../src/flowPerformance');
 const { storeStructureSnapshots }      = require('../src/structureSnapshot');
-const { runBosAlerts }                 = require('../src/bosAlerts');
+const { runPerfTopAlerts }             = require('../src/perfTopAlerts');
 const { runFlowIndexAdvance }          = require('../src/flowIndexAdvance');
 
 const ADMIN_ID = '140f3854-2c85-488c-8e0a-0f965d562654';
@@ -401,11 +401,11 @@ module.exports = async function handler(req, res) {
   });
   await step('spreads',  () => runSpreads(sb));
   await step('m15_spreads',      () => calculateLatestM15Spreads());
-  // Inverted Flow BoS email alert. This is the pipeline that actually runs every ~15 min (it drives
-  // m15_pair_spreads), so the alert must fire here — the Vercel cron-backtest-sync / cron-bos-alerts
-  // triggers were not executing. Self-contained + de-duped (one alert per pair+direction per EAT day),
-  // writes a bos_alert_runs heartbeat each run, and step() isolates any failure from the pipeline.
-  await step('bos_alerts',       () => runBosAlerts(sb, { source: 'run-pipeline' }));
+  // Inverted Flow Pair-Performance TOP-3 CHANGE email alert. This is the pipeline that actually runs
+  // every ~15 min (it drives m15_pair_spreads), so the alert must fire here. Emails ONLY when the SET
+  // of the top-3 pairs changes; de-duped via flow_perf_top_state, writes a flow_perf_alert_runs
+  // heartbeat each run, and step() isolates any failure from the pipeline.
+  await step('perf_top_alerts',  () => runPerfTopAlerts(sb, { source: 'run-pipeline' }));
   // Append the persisted continuous inverted-flow index (sql/037) on the SAME trigger — this pipeline is
   // what actually runs (the Vercel crons don't), and the candles step above has already synced the latest
   // bars, so the store stays current here. Append-only (no-ops on an empty cursor), carried forward-only
