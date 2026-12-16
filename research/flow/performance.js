@@ -85,6 +85,9 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *               (for the trend-cleanliness / efficiency factor); optional
  *   pipOf       function(pair) -> pip size
  *   gapFloor    minimum gap (log bps) for the trigger (defaults to GAP_FLOOR_BPS)
+ *   windowMs    RANKING WINDOW: measure velocity + cleanliness over the trailing windowMs ending at the
+ *               cutoff (e.g. 12h), capped at the episode start; 0 = the whole since-trigger span. The
+ *               shown trade move (favPips/favPct) is always since the trigger regardless.
  *   flipToleranceMs  HOLD-THROUGH-BRIEF-DIPS: the opposition may lapse (go neutral, or briefly flip)
  *                    for up to this much TRADING time (weekends excluded) without ending the lean
  *                    episode — only a SUSTAINED break resets it. 0 (default) = strict (any lapse ends
@@ -92,7 +95,9 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *                    bridged; a multi-day index reversal still correctly starts a new episode.
  * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
  *   favPips, favPct, gap, durationMs, rawVelPct, normVel, typHourlyPct, accelPctPerHr, status,
- *   efficiency, qualityScore }], HIGHEST QUALITY (normVel × cleanliness) first.
+ *   efficiency, qualityScore, windowMovePct, windowHours }], HIGHEST QUALITY (normVel × cleanliness,
+ *   over the ranking window) first. rawVelPct/normVel/efficiency/qualityScore are measured over windowMs
+ *   when set; windowMovePct/windowHours describe that window (null when windowMs=0).
  */
 function trackPerformance(opts) {
   opts = opts || {};
@@ -117,6 +122,11 @@ function trackPerformance(opts) {
   // window. Efficiency = |net move| ÷ total path travelled (0..1): ~1 = a straight one-direction move,
   // near 0 = lots of back-and-forth for little net progress. Lets the rank reward CLEAN strong moves.
   const pricePath = (typeof opts.pricePath === 'function') ? opts.pricePath : null;
+  // RANKING WINDOW: measure the ranking factors (velocity + cleanliness) over a TRAILING window of this
+  // many ms ending at the cutoff (e.g. 12h), capped at the episode start so a young setup never reaches
+  // before its lean began. 0 (default) = the whole since-trigger span (the original behaviour). This makes
+  // every pair comparable over the same recent horizon instead of its own variable since-trigger age.
+  const windowMs = opts.windowMs || 0;
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -172,9 +182,23 @@ function trackPerformance(opts) {
     const durationMs = businessDurationMs(triggerMs, ms[last], tz);   // weekend (Sat/Sun) time excluded
     if (durationMs < minDurationMs) return;   // too young — not shown yet
 
-    // ── time-adjusted momentum ──────────────────────────────────────────────────────────────────
-    const hours = durationMs / 3600000;
-    const rawVelPct = hours > 0 ? favPct / hours : null;                 // %/hr in the trade direction (signed)
+    // ── RANKING WINDOW ────────────────────────────────────────────────────────────────────────────
+    // The ranking factors (velocity + cleanliness) are measured over the TRAILING `windowMs` ending at the
+    // cutoff (e.g. last 12h), capped at the episode start (never before the lean began). windowMs=0 → the
+    // whole since-trigger span. The displayed TRADE result (favPips/favPct/durationMs) is always since the
+    // trigger; only the ranking factors use the recent window, so a pair that moved days ago but has gone
+    // quiet ranks below one that is actually moving over the last 12h.
+    const measStartMs = (windowMs > 0) ? Math.max(ms[last] - windowMs, ms[L0]) : triggerMs;
+    const measStartPrice = priceAt(pair, measStartMs);
+    const measHours = businessDurationMs(measStartMs, ms[last], tz) / 3600000;   // trading hours in the window
+    let windowMovePct = null;
+    if (measStartPrice != null && isFinite(measStartPrice) && measStartPrice !== 0 && nowPrice !== 0) {
+      const rawW = nowPrice - measStartPrice;
+      windowMovePct = (baseUp ? rawW : -rawW) / measStartPrice * 100;   // favourable move over the window (signed)
+    }
+    // velocity over the measurement window, normalized by the pair's typical hourly movement
+    const basisPct = (windowMs > 0) ? windowMovePct : favPct;
+    const rawVelPct = (measHours > 0 && basisPct != null) ? basisPct / measHours : null;
     const typV = hourlyVolPct ? hourlyVolPct(pair) : null;               // pair's typical |hourly %| (vol baseline)
     const normVel = (rawVelPct != null && typV && typV > 0) ? rawVelPct / typV : null;  // × typical (signed; neg kept)
     // ACCELERATION = recent velocity − prior velocity, from the pair's OWN price path over two equal
@@ -188,21 +212,13 @@ function trackPerformance(opts) {
       const vPrev = ((baseUp ? (pH - p2H) : (p2H - pH)) / p2H * 100) / accelHours;
       accelPctPerHr = vCur - vPrev;
     }
-    // Status: Negative (moving against) / Strong (profitable & not decelerating) / Slowing (profitable but
-    // velocity declining) / Positive (profitable, acceleration unknown from the available history).
-    let status;
-    if (favPct < 0) status = 'negative';
-    else if (accelPctPerHr == null) status = 'positive';
-    else if (accelPctPerHr >= 0) status = 'strong';
-    else status = 'slowing';
-
-    // ── trend cleanliness (efficiency) + quality score ───────────────────────────────────────────
-    // Efficiency = |net move| ÷ gross path over the pair's OWN closes from trigger → cutoff, in [0,1]:
-    // a near-straight move ≈ 1, a choppy move that retraced a lot ≈ small. Computed net AND gross from the
-    // SAME close array so the ratio is self-consistent and bounded. null when the path is too short.
+    // ── trend cleanliness (efficiency) over the SAME measurement window ───────────────────────────
+    // Efficiency = |net move| ÷ gross path over the pair's OWN closes across the window, in [0,1]: a
+    // near-straight move ≈ 1, a choppy move that retraced a lot ≈ small. Net AND gross from the SAME close
+    // array so the ratio is self-consistent and bounded. null when the path is too short.
     let efficiency = null;
     if (pricePath) {
-      const path = pricePath(pair, triggerMs, ms[last]);
+      const path = pricePath(pair, measStartMs, ms[last]);
       if (path && path.length >= 3) {
         let gross = 0;
         for (let i = 1; i < path.length; i++) {
@@ -217,6 +233,13 @@ function trackPerformance(opts) {
     // of the same speed, and against-moves (negative normVel) stay negative and sort last. null if either
     // factor is unavailable (falls back to normVel ordering below).
     const qualityScore = (normVel != null && efficiency != null) ? normVel * efficiency : null;
+    // Status reflects the ranking basis (the recent window when set, else the overall trade) + acceleration.
+    const perfPct = (basisPct != null) ? basisPct : favPct;
+    let status;
+    if (perfPct < 0) status = 'negative';
+    else if (accelPctPerHr == null) status = 'positive';
+    else if (accelPctPerHr >= 0) status = 'strong';
+    else status = 'slowing';
 
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
@@ -224,6 +247,7 @@ function trackPerformance(opts) {
       favPips, favPct, gap: gapNow, durationMs,
       rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
       efficiency, qualityScore,
+      windowMovePct, windowHours: (windowMs > 0 ? measHours : null),
       h4Now, h4NowAligned: (h4Now === L),
     });
   });

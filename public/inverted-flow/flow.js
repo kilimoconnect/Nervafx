@@ -544,19 +544,20 @@
       if(s==='negative') return '<span class="pstat negative" title="Price is moving against the trade direction">✕ Against</span>';
       return '<span class="pstat positive" title="Profitable; acceleration not available from the loaded history">• Positive</span>';
     }
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by QUALITY = speed-vs-own-normal × trend cleanliness</span></h3>';
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by QUALITY over the LAST 12H = speed-vs-own-normal × trend cleanliness</span></h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
-      +'<th class="num" title="Move in the trade direction since the trigger (percent; pips in the tooltip) — green favourable, red adverse">Move&nbsp;%</th>'
-      +'<th class="num" title="Raw velocity = move% ÷ weekend-excluded elapsed hours (percent per hour, signed)">Vel&nbsp;%/h</th>'
-      +'<th class="num" title="Factor 1 — Normalized velocity = raw velocity ÷ the pair’s typical hourly movement (avg |H1 return| over ~20 trading days). 2.4× = moving ~2.4× its usual hourly pace. Negative = moving against.">Norm&nbsp;Vel</th>'
-      +'<th class="num" title="Factor 2 — Trend cleanliness = |net move| ÷ total distance travelled since the trigger (0–100%). High = a near-straight one-direction move; low = choppy back-and-forth for little net gain.">Clean</th>'
-      +'<th class="num" title="PRIMARY RANK — Quality = Normalized velocity × Trend cleanliness. Rewards a pair moving fast for its own norm AND cleanly; a bigger but choppier move ranks below. Negative = moving against; sorts last.">Quality</th>'
+      +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent, pips in the tooltip) — green favourable, red adverse">Move&nbsp;%</th>'
+      +'<th class="num" title="Move in the trade direction over the LAST 12 HOURS (the ranking horizon) — green favourable, red adverse">12h&nbsp;%</th>'
+      +'<th class="num" title="Raw velocity over the last 12h = 12h move% ÷ trading hours in the window (percent per hour, signed)">Vel&nbsp;%/h</th>'
+      +'<th class="num" title="Factor 1 — Normalized velocity (last 12h) = raw velocity ÷ the pair’s typical hourly movement (avg |H1 return| over ~20 trading days). 2.4× = moving ~2.4× its usual hourly pace. Negative = moving against.">Norm&nbsp;Vel</th>'
+      +'<th class="num" title="Factor 2 — Trend cleanliness (last 12h) = |net move| ÷ total distance travelled over the last 12h (0–100%). High = a near-straight one-direction move; low = choppy back-and-forth for little net gain.">Clean</th>'
+      +'<th class="num" title="PRIMARY RANK — Quality (last 12h) = Normalized velocity × Trend cleanliness, over a trailing 12-hour window so every pair is judged over the SAME recent horizon. Rewards a pair moving fast for its own norm AND cleanly right now; a pair that moved days ago but has gone quiet ranks below. Negative = moving against; sorts last.">Quality 12h</th>'
       +'<th class="num" title="Acceleration = last-3h velocity − prior-3h velocity, from the pair’s own price path (↑ gaining / ↓ losing momentum)">Accel</th>'
-      +'<th title="Strong = profitable and not decelerating · Slowing = profitable but decelerating · Against = moving against the trade">Status</th>'
+      +'<th title="Strong = moving favourably over the last 12h and not decelerating · Slowing = favourable but decelerating · Against = moving against the trade over the window">Status</th>'
       +'<th class="num" title="Signed relative-strength gap since the setup began (log basis points)">Gap</th>'
-      +'<th style="width:14%" title="Quality-score magnitude">&nbsp;</th></tr></thead><tbody>';
+      +'<th style="width:14%" title="Quality-score magnitude (last 12h)">&nbsp;</th></tr></thead><tbody>';
     rows.forEach(function(r,i){
       var disp=r.pair.replace('_','/');
       var ls=' <span class="lstag '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'LONG':'SHORT')+'</span>';
@@ -564,6 +565,9 @@
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
+      // 12h-window move (the ranking horizon)
+      var w12=(r.windowMovePct==null)?'—':((r.windowMovePct>=0?'+':'')+Number(r.windowMovePct).toFixed(3)+'%');
+      var w12Col=(r.windowMovePct==null)?'var(--muted)':(r.windowMovePct>=0?'var(--up)':'var(--dn)');
       var trTs=r.triggerUtc?eatStamp(Date.parse(r.triggerUtc)):'—';
       var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' elapsed'):'';
       // velocity: %/h signed; normalized velocity: ×typical, bold (primary); null when no vol baseline
@@ -583,6 +587,7 @@
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
+        +'<td class="num" style="color:'+w12Col+'" title="favourable move over the last 12h (ranking horizon)">'+w12+'</td>'
         +'<td class="num" style="color:'+col+'">'+vel+'</td>'
         +'<td class="num" style="color:'+nvCol+'">'+nv+'</td>'
         +'<td class="num">'+eff+'</td>'
@@ -593,7 +598,7 @@
         +'<td><span class="bar" style="width:'+barw+'%;background:'+barCol+'"></span></td></tr>';
     });
     h+='</tbody></table>';
-    h+='<div class="sub" style="margin-top:6px">Ranked by <b>Quality</b> = <b>Norm Vel</b> × <b>Clean</b>. <b>Norm Vel</b> = (move% ÷ weekend-excluded elapsed hours) ÷ the pair’s typical hourly movement (avg |H1 return|, ~20 trading days) — speed <b>relative to its own normal</b>. <b>Clean</b> = |net move| ÷ total distance travelled since the trigger — a near-straight move ≈100%, choppy back-and-forth is low. So a pair that moved fast for its norm <b>and</b> cleanly leads a bigger but choppier move. <b>Accel</b> compares the last 3h vs the prior 3h. A high score is <b>not</b> a buy signal — a fast, clean pair can already be overextended. UNVALIDATED research.</div>';
+    h+='<div class="sub" style="margin-top:6px">Ranked by <b>Quality over the last 12h</b> = <b>Norm Vel</b> × <b>Clean</b>, both measured on a trailing <b>12-hour</b> window so every pair is judged over the <b>same recent horizon</b> — a pair that moved days ago but has gone quiet ranks below one moving now. <b>Norm Vel</b> = (12h move% ÷ trading hours) ÷ the pair’s typical hourly movement (avg |H1 return|, ~20 trading days) — speed <b>relative to its own normal</b>. <b>Clean</b> = |net move| ÷ total distance travelled over the last 12h — a near-straight move ≈100%, choppy is low. <b>Move %</b> shows the full trade since the trigger; <b>12h %</b> is the ranking horizon. A high score is <b>not</b> a buy signal — a fast, clean pair can already be overextended. UNVALIDATED research.</div>';
     wrap.innerHTML=h; host.appendChild(wrap);
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }

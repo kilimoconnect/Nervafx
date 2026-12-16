@@ -250,6 +250,42 @@ test('ranking is by QUALITY = normVel × cleanliness: same velocity, the CLEANER
   assert.ok(rows[0].qualityScore > rows[1].qualityScore, 'quality = normVel × efficiency orders the cleaner move first');
 });
 
+test('windowMs: ranking uses the trailing window — a recent mover beats one that moved early then went quiet', () => {
+  const M15c = 15 * 60 * 1000, Nc = 100;                                   // 25h, Tue→Wed, all weekday
+  const msC = Array.from({ length: Nc }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15c);
+  const up = () => 'up', dn = () => 'down';
+  const series = {
+    EUR: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    USD: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+    GBP: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    JPY: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+  };
+  // EUR_USD rises over bars 0..40 then FLAT; GBP_JPY flat until bar 52 then rises — so over the LAST 12h
+  // (bars 51..99) EUR_USD is quiet and GBP_JPY is the mover. Both are net-positive since the trigger.
+  const priceFn = (pair, atMs) => {
+    const i = msC.indexOf(atMs); if (i < 0) return null;
+    if (pair === 'EUR_USD') return +(1.1000 + Math.min(i, 40) * 0.0010).toFixed(5);
+    if (pair === 'GBP_JPY') return +(1.1000 + Math.max(0, i - 52) * 0.0010).toFixed(5);
+    return null;
+  };
+  const pricePath = (pair, from, to) => msC.filter((m) => m >= from && m <= to).map((m) => priceFn(pair, m));
+  const gates = {
+    dailyByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+    bosByBar: { EUR_USD: msC.map(() => ({ h1: null, h4: 'up' })), GBP_JPY: msC.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+  };
+  const rows = trackPerformance({ series, pairs: ['EUR_USD', 'GBP_JPY'], priceAt: priceFn, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, windowMs: 12 * 3600000, ...gates });
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].pair, 'GBP_JPY', 'the pair moving in the last 12h ranks first');
+  assert.ok(Math.abs(rows[0].windowHours - 12) < 1e-6, 'window is 12 trading hours');
+  assert.ok(rows[0].windowMovePct > 0.3, 'GBP_JPY moved favourably over the last 12h');
+  const eur = rows.find((r) => r.pair === 'EUR_USD');
+  assert.ok(Math.abs(eur.windowMovePct) < 1e-6, 'EUR_USD was flat over the last 12h');
+  assert.ok(eur.favPct > 0, 'but EUR_USD is still net-positive since the trigger (full trade shown)');
+  assert.strictEqual(eur.qualityScore, null, 'a flat recent window → no velocity/cleanliness → no quality → sorts last');
+});
+
 test('efficiency null (no pricePath) → quality null → falls back to normalized-velocity ordering', () => {
   const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
   const r = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: price, pipOf: () => 0.0001,
