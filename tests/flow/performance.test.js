@@ -324,6 +324,40 @@ test('combinedScore blends overall pace × recent quality; a pair strong on BOTH
     'combined = √(overall × recent) when both positive');
 });
 
+test('renkoWindowMs>0 ranks by NET in-trend bricks (per-pair-calibrated step), curRun breaks ties', () => {
+  const M15c = 15 * 60 * 1000, Nc = 100;
+  const msC = Array.from({ length: Nc }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15c);
+  const up = () => 'up', dn = () => 'down';
+  const mk = () => ({
+    EUR: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    USD: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+    GBP: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    JPY: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+  });
+  // EUR_USD: a long, steady one-direction climb → many net in-trend bricks.
+  // GBP_JPY: climbs then chops back and forth → fewer NET bricks (counter-bricks cancel in-trend ones).
+  const priceFn = (pair, atMs) => {
+    const i = msC.indexOf(atMs); if (i < 0) return null;
+    if (pair === 'EUR_USD') return +(1.1000 + i * 0.0010).toFixed(5);
+    if (pair === 'GBP_JPY') return +(1.1000 + (i * 0.0010) + (i % 2 ? 0.0009 : -0.0009)).toFixed(5); // saw-tooth around the same drift
+    return null;
+  };
+  const pricePath = (pair, from, to) => msC.filter((m) => m >= from && m <= to).map((m) => priceFn(pair, m));
+  const gates = {
+    dailyByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+    bosByBar: { EUR_USD: msC.map(() => ({ h1: null, h4: 'up' })), GBP_JPY: msC.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msC.map(up), GBP_JPY: msC.map(up) },
+  };
+  const rows = trackPerformance({ series: mk(), pairs: ['EUR_USD', 'GBP_JPY'], priceAt: priceFn, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, renkoWindowMs: 48 * 3600000, renkoStepMult: 3, ...gates });
+  assert.strictEqual(rows.length, 2);
+  const eur = rows.find((r) => r.pair === 'EUR_USD'), gj = rows.find((r) => r.pair === 'GBP_JPY');
+  assert.ok(eur.netBricks != null && gj.netBricks != null, 'both have a Renko score');
+  assert.ok(eur.renkoStepPct > 0, 'step is calibrated from the pair\'s own movement');
+  assert.ok(eur.netBricks > gj.netBricks, 'the steady climber has more NET in-trend bricks than the chopper');
+  assert.strictEqual(rows[0].pair, 'EUR_USD', 'ranked by net bricks');
+});
+
 test('efficiency null (no pricePath) → quality null → falls back to normalized-velocity ordering', () => {
   const price = (pair, atMs) => { const i = msB.indexOf(atMs); return i < 0 ? null : +(1.1000 + i * 0.0010).toFixed(5); };
   const r = trackPerformance({ series: upDownSeries(), pairs: ['EUR_USD'], priceAt: price, pipOf: () => 0.0001,

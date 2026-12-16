@@ -95,10 +95,11 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
  *                    bridged; a multi-day index reversal still correctly starts a new episode.
  * Returns rows [{ pair, dir, leanUp, strong, weak, triggerMs, triggerIdx, entryPrice, nowPrice,
  *   favPips, favPct, gap, durationMs, rawVelPct, normVel, typHourlyPct, accelPctPerHr, status,
- *   efficiency, qualityScore, overallNormVel, combinedScore, windowMovePct, windowHours }], HIGHEST
- *   COMBINED first. combinedScore = signed geometric mean of overallNormVel (since-trigger pace) and
- *   qualityScore (recent window velocity × cleanliness). rawVelPct/normVel/efficiency/qualityScore are
- *   measured over windowMs when set; windowMovePct/windowHours describe that window (null when windowMs=0).
+ *   efficiency, qualityScore, overallNormVel, combinedScore, renkoStepPct, renkoUp, renkoDn, netBricks,
+ *   curRun, windowMovePct, windowHours }]. When renkoWindowMs>0 rows are ranked by netBricks (net in-trend
+ *   Renko bricks over the trailing window, per-pair-calibrated step) desc, ties by curRun then combinedScore;
+ *   otherwise by combinedScore (signed geometric mean of overallNormVel × qualityScore). rawVelPct/normVel/
+ *   efficiency/qualityScore are measured over windowMs when set; windowMovePct/windowHours describe it.
  */
 function trackPerformance(opts) {
   opts = opts || {};
@@ -128,6 +129,11 @@ function trackPerformance(opts) {
   // before its lean began. 0 (default) = the whole since-trigger span (the original behaviour). This makes
   // every pair comparable over the same recent horizon instead of its own variable since-trigger age.
   const windowMs = opts.windowMs || 0;
+  // RENKO RANKING: when renkoWindowMs>0, the PRIMARY rank is net in-trend Renko bricks over the pair's own
+  // closes in a trailing window, with the brick step calibrated per-pair from its own recent movement
+  // (renkoStepMult × mean |per-bar % move| in the window). 0 (default) = Renko off → rank by combinedScore.
+  const renkoWindowMs = opts.renkoWindowMs || 0;
+  const renkoStepMult = opts.renkoStepMult || 3;
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -250,6 +256,37 @@ function trackPerformance(opts) {
       const sgn = (overallNormVel >= 0 && qualityScore >= 0) ? 1 : -1;
       combinedScore = sgn * Math.sqrt(Math.abs(overallNormVel * qualityScore));
     }
+    // ── RENKO net bricks (PRIMARY rank when renkoWindowMs>0) ──────────────────────────────────────
+    // Build a Renko brick series over the pair's OWN closes across the last `renkoWindowMs` (e.g. 48h),
+    // with a step calibrated to the pair's own recent movement (renkoStepMult × mean |per-bar % move| in
+    // the window) so one brick is a comparable "real move" for EVERY pair. netBricks = in-trend bricks −
+    // counter bricks (signed by the trade direction) = noise-filtered directional progress; curRun =
+    // consecutive in-trend bricks right now (0 if the latest brick was a counter-brick, i.e. pulling back).
+    let renkoStepPct = null, renkoUp = null, renkoDn = null, netBricks = null, curRun = null;
+    if (renkoWindowMs > 0 && pricePath) {
+      const rp = pricePath(pair, ms[last] - renkoWindowMs, ms[last]);
+      if (rp && rp.length >= 5) {
+        let s = 0, nn = 0;
+        for (let i = 1; i < rp.length; i++) { if (rp[i - 1] > 0 && isFinite(rp[i]) && isFinite(rp[i - 1])) { s += Math.abs(rp[i] / rp[i - 1] - 1); nn++; } }
+        const stepPct = nn > 0 ? (s / nn) * 100 * renkoStepMult : 0;
+        if (stepPct > 0) {
+          let anchor = rp[0], up = 0, dn = 0, run = 0, lastDir = 0;
+          for (let i = 1; i < rp.length; i++) {
+            if (!(rp[i] > 0)) continue;
+            for (;;) {
+              const upLvl = anchor * (1 + stepPct / 100), dnLvl = anchor * (1 - stepPct / 100);
+              if (rp[i] >= upLvl) { up++; anchor = upLvl; if (lastDir === 1) run++; else { run = 1; lastDir = 1; } }
+              else if (rp[i] <= dnLvl) { dn++; anchor = dnLvl; if (lastDir === -1) run++; else { run = 1; lastDir = -1; } }
+              else break;
+            }
+          }
+          const sgn = baseUp ? 1 : -1;
+          renkoStepPct = stepPct; renkoUp = baseUp ? up : dn; renkoDn = baseUp ? dn : up;
+          netBricks = renkoUp - renkoDn;
+          curRun = (lastDir === sgn) ? run : 0;
+        }
+      }
+    }
     // Status reflects the ranking basis (the recent window when set, else the overall trade) + acceleration.
     const perfPct = (basisPct != null) ? basisPct : favPct;
     let status;
@@ -264,6 +301,7 @@ function trackPerformance(opts) {
       favPips, favPct, gap: gapNow, durationMs,
       rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
       efficiency, qualityScore, overallNormVel, combinedScore,
+      renkoStepPct, renkoUp, renkoDn, netBricks, curRun,
       windowMovePct, windowHours: (windowMs > 0 ? measHours : null),
       h4Now, h4NowAligned: (h4Now === L),
     });
@@ -288,13 +326,26 @@ function trackPerformance(opts) {
     if (bq) return -1;
     return (b.qualityScore - a.qualityScore) || velFallback(a, b);
   };
-  out.sort((a, b) => {
+  const combinedFallback = (a, b) => {
     const ac = a.combinedScore == null, bc = b.combinedScore == null;
     if (ac && bc) return qualFallback(a, b);
     if (ac) return 1;
     if (bc) return -1;
     return (b.combinedScore - a.combinedScore) || qualFallback(a, b);
-  });
+  };
+  if (renkoWindowMs > 0) {
+    // PRIMARY = net in-trend Renko bricks desc (ties broken by the current in-trend run, then the combined
+    // score). Rows without a Renko score (path too short) fall back to the combined-score ordering below.
+    out.sort((a, b) => {
+      const an = a.netBricks == null, bn = b.netBricks == null;
+      if (an && bn) return combinedFallback(a, b);
+      if (an) return 1;
+      if (bn) return -1;
+      return (b.netBricks - a.netBricks) || ((b.curRun || 0) - (a.curRun || 0)) || combinedFallback(a, b);
+    });
+  } else {
+    out.sort(combinedFallback);
+  }
   return out;
 }
 
