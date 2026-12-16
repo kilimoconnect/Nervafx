@@ -563,6 +563,10 @@
       var disp=r.pair.replace('_','/');
       var ls=' <span class="lstag '+(r.leanUp?'up':'dn')+'">'+(r.leanUp?'LONG':'SHORT')+'</span>';
       var h4b=r.h4NowAligned?(' <span class="h4now '+(r.leanUp?'up':'dn')+'">H4 BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // no H4 BoS now, but the last closed candle closed in the trend direction — early in-trend momentum
+      var closeIn=(!r.h4NowAligned && r.lastCloseInTrend===true);
+      var ctag=closeIn?(' <span class="closetag" title="No H4 break-of-structure yet, but the last completed candle closed in the trade direction (early in-trend momentum)">'+(r.leanUp?'▲':'▼')+' last close</span>'):'';
+      var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
@@ -576,8 +580,8 @@
       var run=(r.curRun==null||r.curRun===0)?'<span class="mut" title="latest brick is a counter-brick — pulling back right now">0</span>':(''+r.curRun);
       var barw=Math.max(3,Math.round(Math.abs(r.netBricks||0)/maxQ*100));
       var barCol=(r.netBricks==null||r.netBricks<0)?'var(--dn)':'var(--up)';
-      h+='<tr data-pair="'+r.pair+'"'+(r.h4NowAligned?' class="h4row"':'')+'><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+disp+ls+h4b+'</td>'
+      h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'
+        +'<td class="pair">'+disp+ls+h4b+ctag+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'

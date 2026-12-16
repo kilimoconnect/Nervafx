@@ -168,6 +168,10 @@
   .ptbl .h4now.dn{color:var(--dn);border-color:rgba(246,70,93,.6);background:color-mix(in srgb,var(--dn) 13%,transparent)}
   .ptbl tr.h4row td{background:color-mix(in srgb,var(--accent,#3b82f6) 10%,transparent)}
   .ptbl tr.h4row td:first-child{box-shadow:inset 3px 0 0 var(--accent,#3b82f6)}
+  /* No H4 BoS yet, but the last closed candle closed in-trend — a softer amber accent, dashed so it reads apart from the solid H4 highlight */
+  .ptbl tr.closerow td{background:color-mix(in srgb,#f0b90b 7%,transparent)}
+  .ptbl tr.closerow td:first-child{box-shadow:inset 3px 0 0 color-mix(in srgb,#f0b90b 75%,transparent)}
+  .ptbl .closetag{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px dashed rgba(240,185,11,.7);color:#f0b90b;vertical-align:middle;white-space:nowrap}
   .ptbl .age{display:inline-block;margin-left:5px;font-size:9.5px;font-weight:600;color:var(--text-muted)}
   .ptbl .pstat{display:inline-block;font-size:9.5px;font-weight:800;letter-spacing:.03em;padding:2px 7px;border-radius:4px;border:1px solid;white-space:nowrap}
   .ptbl .pstat.strong{color:var(--up);border-color:rgba(22,199,132,.6);background:color-mix(in srgb,var(--up) 14%,transparent)}

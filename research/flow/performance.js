@@ -295,6 +295,17 @@ function trackPerformance(opts) {
     else if (accelPctPerHr >= 0) status = 'strong';
     else status = 'slowing';
 
+    // Did the LAST completed candle (the most recent bar on the view's grid) close in the trade direction?
+    // = last close vs the prior close, signed by the lean. Display-only flag used to highlight pairs that do
+    // NOT carry an H4 BoS now but whose latest candle is nonetheless closing in-trend (early momentum).
+    let lastCloseInTrend = null;
+    if (last >= 1) {
+      const prevClose = priceAt(pair, ms[last - 1]);
+      if (prevClose != null && isFinite(prevClose) && prevClose !== 0 && isFinite(nowPrice)) {
+        lastCloseInTrend = baseUp ? (nowPrice > prevClose) : (nowPrice < prevClose);
+      }
+    }
+
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
@@ -303,7 +314,7 @@ function trackPerformance(opts) {
       efficiency, qualityScore, overallNormVel, combinedScore,
       renkoStepPct, renkoUp, renkoDn, netBricks, curRun,
       windowMovePct, windowHours: (windowMs > 0 ? measHours : null),
-      h4Now, h4NowAligned: (h4Now === L),
+      h4Now, h4NowAligned: (h4Now === L), lastCloseInTrend,
     });
   });
   // PRIMARY RANK = COMBINED score desc = a balanced blend of the OVERALL (since-trigger) pace and the

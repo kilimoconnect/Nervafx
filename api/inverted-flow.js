@@ -993,7 +993,7 @@ module.exports = async function handler(req, res) {
         windowMovePct: r.windowMovePct == null ? null : Math.round(r.windowMovePct * 1000) / 1000,
         windowHours: r.windowHours == null ? null : Math.round(r.windowHours * 10) / 10,
         entryStep: entrySteps[r.pair] || null,
-        h4Now: r.h4Now, h4NowAligned: r.h4NowAligned,
+        h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
       }));
       return res.json({
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
