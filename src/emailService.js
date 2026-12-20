@@ -1603,12 +1603,26 @@ function directionShiftEmail(data) {
 // Fires only when the SET of the top-3 pairs on the Pair Performance page changes. The body lists
 // EVERY tracked pair with its H4-BoS (blue) and last-closed-candle-in-trend (amber) status, exactly
 // as the page shows at that moment, with the top-3 marked. No orders, no buy/sell signal.
-// data = { asOfUtc, rows:[{pair,leanUp,strong,weak,netBricks,curRun,renkoUp,renkoDn,h4NowAligned,lastCloseInTrend}], prevTop:[...] }
+// data = { asOfUtc, rows:[{pair,leanUp,strong,weak,favPips,triggerUtc,netBricks,curRun,renkoUp,renkoDn,h4NowAligned,lastCloseInTrend}],
+//          prevTop:[...], prevByPair:{ PAIR: { favPips, triggerUtc } } }  (prevByPair = the board at the LAST email)
 function perfTopEmail(data) {
   const rows = (data && data.rows) || [];
   const prevTop = (data && data.prevTop) || [];
+  const prevByPair = (data && data.prevByPair) || {};
   const disp = (p) => String(p).replace('_', '/');
   const top3 = rows.slice(0, 3);
+
+  // Pips helpers. sincePips(r) = favourable pips since the trigger; deltaPips(r) = pips moved since the
+  // LAST email (favPips now − favPips at the last email) when the pair had the SAME trigger then; a pair
+  // that is new to the board or has re-triggered since the last email has no comparable delta.
+  const fp = (x) => (x == null || !isFinite(x)) ? '—' : ((x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1) + 'p');
+  const col = (x) => (x == null || !isFinite(x)) ? '#94a3b8' : (x >= 0 ? '#22c55e' : '#ef4444');
+  const deltaSinceLast = (r) => {
+    const p = prevByPair[r.pair];
+    if (!p || p.favPips == null || r.favPips == null) return { txt: 'new to board', val: null };
+    if (p.triggerUtc && r.triggerUtc && p.triggerUtc !== r.triggerUtc) return { txt: 'new trigger', val: null };
+    return { txt: fp(r.favPips - p.favPips) + ' since last email', val: r.favPips - p.favPips };
+  };
 
   // Per-pair status badge — mirrors the page: H4 BoS now (blue) OR last candle closed in-trend (amber).
   const badge = (r) => {
@@ -1625,11 +1639,18 @@ function perfTopEmail(data) {
     const bg = (i < 3) ? 'rgba(148,163,184,0.10)' : '#0f172a';
     const net = (r.netBricks == null) ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks));
     const bricks = (r.renkoUp == null) ? '' : `<span style="color:#64748b;font-size:11px;margin-left:8px">${r.renkoUp}/${r.renkoDn} bricks</span>`;
+    const d = deltaSinceLast(r);
+    const pipsLine = `<div style="margin-top:4px;font-size:12px">
+      <span style="color:${col(r.favPips)};font-weight:700">${fp(r.favPips)}</span><span style="color:#64748b"> since trigger</span>
+      <span style="color:#475569;margin:0 6px">·</span>
+      <span style="color:${col(d.val)};font-weight:700">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : '<span style="color:#64748b"> since last email</span>'}
+    </div>`;
     return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:9px 14px;margin:5px 0">
       <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
       <span style="color:${color};font-weight:800;font-size:15px;margin-left:8px">${up ? '▲' : '▼'} ${disp(r.pair)}</span>
       <span style="color:#94a3b8;font-size:12px;margin-left:8px">${up ? 'LONG' : 'SHORT'} · ${r.strong || ''} buy ▸ ${r.weak || ''} sell</span>
       <span style="color:#e2e8f0;font-size:12px;font-weight:700;margin-left:8px">net ${net}</span>${bricks}${badge(r)}
+      ${pipsLine}
     </div>`;
   }).join('');
 
@@ -1649,7 +1670,7 @@ function perfTopEmail(data) {
       <p class="sub">${_fmtEat(data.asOfUtc)} · ranked by net Renko bricks over the last 48h${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}</p>
       <div class="section">
         <div class="section-label">Top 3 now</div>
-        ${top3.map((r, i) => `<div style="padding:6px 0;color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)} <span style="color:#94a3b8;font-size:12px;font-weight:600">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))}</span></div>`).join('')}
+        ${top3.map((r, i) => { const d = deltaSinceLast(r); return `<div style="padding:6px 0;color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)} <span style="color:#94a3b8;font-size:12px;font-weight:600">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} · <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger · <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</span></div>`; }).join('')}
       </div>
       <div class="section">
         <div class="section-label">All tracked pairs — BoS &amp; last-candle status</div>
@@ -1657,7 +1678,7 @@ function perfTopEmail(data) {
         ${rowHtml || '<p style="color:#94a3b8">No pair is currently tracked.</p>'}
       </div>
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=performance">Open Pair Performance →</a></p>
-      <p class="sm" style="text-align:center">You are getting this because the <b>top three pairs</b> on the Pair Performance page just changed (a pair entered or left the top 3). Pairs are ranked by <b>net Renko bricks over the last 48h</b> — in-trend minus counter-trend bricks, with the brick size calibrated to each pair's own recent movement. A <b>blue “H4 BoS”</b> badge marks a pair with a trend-direction H4 break of structure right now; an <b>amber “last close”</b> badge marks a pair with no H4 BoS yet whose most recent completed candle closed in the trade direction (early in-trend momentum). UNVALIDATED research — not a trade recommendation, not an order, fill, or profitability claim. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">You are getting this because the <b>top three pairs</b> on the Pair Performance page just changed (a pair entered or left the top 3). Pairs are ranked by <b>net Renko bricks over the last 48h</b> — in-trend minus counter-trend bricks, with the brick size calibrated to each pair's own recent movement. A <b>blue “H4 BoS”</b> badge marks a pair with a trend-direction H4 break of structure right now; an <b>amber “last close”</b> badge marks a pair with no H4 BoS yet whose most recent completed candle closed in the trade direction (early in-trend momentum). <b>Pips</b> are the pair's own favourable move, signed to the trade direction: <b>since trigger</b> is the full move since the setup first fired; <b>since last email</b> is how far it has moved since this alert last went out (shown only for pairs that were on the board then with the same trigger). UNVALIDATED research — not a trade recommendation, not an order, fill, or profitability claim. Apply your own risk management.</p>
     `),
   };
 }

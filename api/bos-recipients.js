@@ -71,10 +71,11 @@ module.exports = async function handler(req, res) {
       const asOfMs = Date.now();
       const data = await computePerformanceData(sb, { view: 'performance' }, asOfMs, 'close');
       const live = (data && data.available !== false && Array.isArray(data.rows)) ? data.rows : [];
+      const _trg = new Date(asOfMs - 36 * 3600000).toISOString();
       const rows = live.length ? live : [
-        { pair: 'AUD_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'AUD', netBricks: 13, renkoUp: 16, renkoDn: 3, h4NowAligned: true, lastCloseInTrend: true },
-        { pair: 'AUD_NZD', dir: 'down', leanUp: false, strong: 'NZD', weak: 'AUD', netBricks: 11, renkoUp: 17, renkoDn: 6, h4NowAligned: false, lastCloseInTrend: true },
-        { pair: 'GBP_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'GBP', netBricks: 10, renkoUp: 17, renkoDn: 7, h4NowAligned: true, lastCloseInTrend: true },
+        { pair: 'AUD_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'AUD', favPips: 142.0, triggerUtc: _trg, netBricks: 13, renkoUp: 16, renkoDn: 3, h4NowAligned: true, lastCloseInTrend: true },
+        { pair: 'AUD_NZD', dir: 'down', leanUp: false, strong: 'NZD', weak: 'AUD', favPips: 63.5, triggerUtc: _trg, netBricks: 11, renkoUp: 17, renkoDn: 6, h4NowAligned: false, lastCloseInTrend: true },
+        { pair: 'GBP_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'GBP', favPips: 88.2, triggerUtc: _trg, netBricks: 10, renkoUp: 17, renkoDn: 7, h4NowAligned: true, lastCloseInTrend: true },
       ];
       const asOfUtc = new Date((data && data.asOfUtc) ? Date.parse(data.asOfUtc) : asOfMs).toISOString();
 

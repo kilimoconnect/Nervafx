@@ -551,7 +551,8 @@
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
-      +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent, pips in the tooltip) — green favourable, red adverse">Move&nbsp;%</th>'
+      +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent) — green favourable, red adverse">Move&nbsp;%</th>'
+      +'<th class="num" title="Favourable PIPS moved SINCE THE TRIGGER (the full trade so far), signed by the trade direction — green favourable, red adverse">Pips</th>'
       +'<th class="num" title="Renko brick size for this pair = '+RM+'× its mean per-bar % move over the last '+RW+'h. Calibrated per pair so one brick is a comparable real move for every pair.">Step</th>'
       +'<th class="num" title="Renko bricks over the last '+RW+'h: in-trend (with the trade) vs counter-trend (against). Each brick is one Step-sized move; counter-bricks mark pullbacks.">Bricks&nbsp;(in/vs)</th>'
       +'<th class="num" title="PRIMARY RANK — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress: the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first.">Net</th>'
@@ -569,6 +570,7 @@
       var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
+      var pipsTxt=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
       var trTs=r.triggerUtc?eatStamp(Date.parse(r.triggerUtc)):'—';
       var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' elapsed'):'';
@@ -585,6 +587,7 @@
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
+        +'<td class="num" style="color:'+col+'" title="favourable pips since trigger">'+pipsTxt+'</td>'
         +'<td class="num mut">'+step+'</td>'
         +'<td class="num">'+bricks+'</td>'
         +'<td class="num" style="color:'+nbCol+';font-weight:800">'+nb+'</td>'

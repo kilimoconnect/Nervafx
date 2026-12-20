@@ -61,13 +61,20 @@ async function runPerfTopAlerts(sb, opts = {}) {
 
     // 2) Previous top-3 set (single-row state). Absent row = never run → seed baseline silently.
     const { data: st, error: stErr } = await sb
-      .from('flow_perf_top_state').select('top_pairs').eq('id', 1).maybeSingle();
+      .from('flow_perf_top_state').select('top_pairs, snapshot').eq('id', 1).maybeSingle();
     if (stErr) throw stErr;
     const firstRun = !st;
     const prev = (st && Array.isArray(st.top_pairs)) ? st.top_pairs : [];
     const changed = top.length > 0 && setKey(top) !== setKey(prev);
 
-    const snapshot = rows.map((r) => ({ pair: r.pair, dir: r.dir, net: r.netBricks, h4: !!r.h4NowAligned, lastClose: r.lastCloseInTrend === true }));
+    // Per-pair state at the LAST email, so the email can show "pips moved since the last email".
+    const prevByPair = {};
+    ((st && Array.isArray(st.snapshot)) ? st.snapshot : []).forEach((s) => {
+      if (s && s.pair) prevByPair[s.pair] = { favPips: s.favPips, triggerUtc: s.triggerUtc };
+    });
+
+    // Snapshot of the CURRENT board — includes favPips + triggerUtc so the NEXT email can diff against it.
+    const snapshot = rows.map((r) => ({ pair: r.pair, dir: r.dir, net: r.netBricks, h4: !!r.h4NowAligned, lastClose: r.lastCloseInTrend === true, favPips: r.favPips, triggerUtc: r.triggerUtc }));
 
     // 3) First run ever → establish the baseline without emailing.
     if (firstRun && !opts.force) {
@@ -98,7 +105,7 @@ async function runPerfTopAlerts(sb, opts = {}) {
     }
 
     // 5) One batched email (force:true — intended alert path, exempt from the global send guard).
-    const template = perfTopEmail({ asOfUtc, rows, prevTop: prev });
+    const template = perfTopEmail({ asOfUtc, rows, prevTop: prev, prevByPair });
     const result = await sendBulk(recipients, template, { force: true });
     const sent = Array.isArray(result) && result.length > 0;
 
