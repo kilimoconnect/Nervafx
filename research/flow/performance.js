@@ -181,6 +181,19 @@ function trackPerformance(opts) {
     const pip = pipOf(pair) || 0.0001;
     const favPips = fav / pip;
     const favPct = (fav / entryPrice) * 100;
+    // MAXIMUM FAVOURABLE EXCURSION (MFE): the PEAK favourable pips reached at any completed close from the
+    // trigger to now, over the pair's own closes. pipsFromMax = how far the current pips sit BELOW that
+    // peak (0 = at the peak). Lets the view show whether the pair is making a NEW maximum or pulling back.
+    let maxFavPips = favPips, pipsFromMax = 0;
+    if (pricePath) {
+      const mp = pricePath(pair, triggerMs, ms[last]);
+      if (mp && mp.length) {
+        let mx = -Infinity;
+        for (let i = 0; i < mp.length; i++) { const c = mp[i]; if (!(c > 0) || !isFinite(c)) continue; const f = (baseUp ? (c - entryPrice) : (entryPrice - c)) / pip; if (f > mx) mx = f; }
+        if (isFinite(mx)) { maxFavPips = Math.max(mx, favPips); pipsFromMax = maxFavPips - favPips; }
+      }
+    }
+    const atMax = pipsFromMax <= 0.1;   // within 0.1 pip of the peak → currently making a new maximum
     const gapNow = gapBps(gs.pp, rs.pp, L0, last);
     // H4 break-of-structure at the SELECTED time (the cutoff / last bar): its direction, and whether it
     // still agrees with the trade direction. Used to flag pairs that currently carry an H4 BoS in-lean.
@@ -309,7 +322,7 @@ function trackPerformance(opts) {
     out.push({
       pair, dir: L, leanUp: baseUp, strong: green, weak: red,
       triggerMs, triggerIdx: trig, entryPrice, nowPrice,
-      favPips, favPct, gap: gapNow, durationMs,
+      favPips, favPct, maxFavPips, pipsFromMax, atMax, gap: gapNow, durationMs,
       rawVelPct, normVel, typHourlyPct: typV, accelPctPerHr, status,
       efficiency, qualityScore, overallNormVel, combinedScore,
       renkoStepPct, renkoUp, renkoDn, netBricks, curRun,

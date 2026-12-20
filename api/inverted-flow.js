@@ -817,6 +817,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
         favPips: Math.round(r.favPips * 10) / 10, favPct: Math.round(r.favPct * 1000) / 1000,
+        maxFavPips: Math.round(r.maxFavPips * 10) / 10, pipsFromMax: Math.round(r.pipsFromMax * 10) / 10, atMax: r.atMax,
         gap: Math.round(r.gap * 10) / 10, durationMs: r.durationMs,
         rawVelPct: r3(r.rawVelPct), normVel: r.normVel == null ? null : Math.round(r.normVel * 100) / 100,
         typHourlyPct: r3(r.typHourlyPct), accelPctPerHr: r3(r.accelPctPerHr), status: r.status,

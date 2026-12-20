@@ -1640,10 +1640,15 @@ function perfTopEmail(data) {
     const net = (r.netBricks == null) ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks));
     const bricks = (r.renkoUp == null) ? '' : `<span style="color:#64748b;font-size:11px;margin-left:8px">${r.renkoUp}/${r.renkoDn} bricks</span>`;
     const d = deltaSinceLast(r);
+    const maxState = r.atMax
+      ? `<span style="color:#22c55e;font-weight:700;margin-left:4px">⤒ new max</span>`
+      : `<span style="color:#f59e0b;font-weight:700;margin-left:4px">↓ ${r.pipsFromMax == null ? '' : Math.abs(r.pipsFromMax).toFixed(1) + 'p'} from peak</span>`;
     const pipsLine = `<div style="margin-top:4px;font-size:12px">
       <span style="color:${col(r.favPips)};font-weight:700">${fp(r.favPips)}</span><span style="color:#64748b"> since trigger</span>
       <span style="color:#475569;margin:0 6px">·</span>
       <span style="color:${col(d.val)};font-weight:700">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : '<span style="color:#64748b"> since last email</span>'}
+      <span style="color:#475569;margin:0 6px">·</span>
+      <span style="color:#64748b">max </span><span style="color:${col(r.maxFavPips)};font-weight:700">${fp(r.maxFavPips)}</span>${maxState}
     </div>`;
     return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:9px 14px;margin:5px 0">
       <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
@@ -1678,7 +1683,7 @@ function perfTopEmail(data) {
         ${rowHtml || '<p style="color:#94a3b8">No pair is currently tracked.</p>'}
       </div>
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=performance">Open Pair Performance →</a></p>
-      <p class="sm" style="text-align:center">You are getting this because the <b>top three pairs</b> on the Pair Performance page just changed (a pair entered or left the top 3). Pairs are ranked by <b>net Renko bricks over the last 48h</b> — in-trend minus counter-trend bricks, with the brick size calibrated to each pair's own recent movement. A <b>blue “H4 BoS”</b> badge marks a pair with a trend-direction H4 break of structure right now; an <b>amber “last close”</b> badge marks a pair with no H4 BoS yet whose most recent completed candle closed in the trade direction (early in-trend momentum). <b>Pips</b> are the pair's own favourable move, signed to the trade direction: <b>since trigger</b> is the full move since the setup first fired; <b>since last email</b> is how far it has moved since this alert last went out (shown only for pairs that were on the board then with the same trigger). UNVALIDATED research — not a trade recommendation, not an order, fill, or profitability claim. Apply your own risk management.</p>
+      <p class="sm" style="text-align:center">You are getting this because the <b>top three pairs</b> on the Pair Performance page just changed (a pair entered or left the top 3). Pairs are ranked by <b>net Renko bricks over the last 48h</b> — in-trend minus counter-trend bricks, with the brick size calibrated to each pair's own recent movement. A <b>blue “H4 BoS”</b> badge marks a pair with a trend-direction H4 break of structure right now; an <b>amber “last close”</b> badge marks a pair with no H4 BoS yet whose most recent completed candle closed in the trade direction (early in-trend momentum). <b>Pips</b> are the pair's own favourable move, signed to the trade direction: <b>since trigger</b> is the full move since the setup first fired; <b>since last email</b> is how far it has moved since this alert last went out (shown only for pairs that were on the board then with the same trigger); <b>max</b> is the peak favourable pips reached during the move, with <b>⤒ new max</b> when the pair is at that peak right now or <b>↓ N from peak</b> when it has pulled back (pips decreasing). UNVALIDATED research — not a trade recommendation, not an order, fill, or profitability claim. Apply your own risk management.</p>
     `),
   };
 }

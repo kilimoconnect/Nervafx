@@ -324,6 +324,38 @@ test('combinedScore blends overall pace × recent quality; a pair strong on BOTH
     'combined = √(overall × recent) when both positive');
 });
 
+test('maxFavPips tracks the PEAK favourable pips (MFE); atMax/pipsFromMax reflect a pull-back from it', () => {
+  const M15c = 15 * 60 * 1000, Nc = 60;
+  const msC = Array.from({ length: Nc }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15c);
+  const up = () => 'up', dn = () => 'down';
+  const mk = () => ({
+    EUR: { ms: msC, pp: msC.map((_, i) => +(i * 0.10).toFixed(4)), dir: msC.map(up), formDir: msC.map(up) },
+    USD: { ms: msC, pp: msC.map((_, i) => +(-i * 0.10).toFixed(4)), dir: msC.map(dn), formDir: msC.map(dn) },
+  });
+  // EUR_USD long: price climbs to a peak at bar 40 (+0.0050 → +50 pips) then pulls back to +0.0030 (+30 pips).
+  const priceFn = (pair, atMs) => {
+    const i = msC.indexOf(atMs); if (i < 0) return null;
+    const up40 = Math.min(i, 40) * 0.0001;                 // climb 1 pip/bar to bar 40 → +40 ... scale below
+    const peak = 1.1000 + Math.min(i, 40) * 0.000125;      // +0.0050 at bar 40 (50 pips)
+    const back = (i > 40) ? (i - 40) * 0.0001 : 0;         // fall 1 pip/bar after the peak
+    return +(peak - back).toFixed(5);
+  };
+  const pricePath = (pair, from, to) => msC.filter((m) => m >= from && m <= to).map((m) => priceFn(pair, m));
+  const gates = {
+    dailyByBar: { EUR_USD: msC.map(up) },
+    bosByBar: { EUR_USD: msC.map(() => ({ h1: null, h4: 'up' })) },
+    entryByBar: { EUR_USD: msC.map(up) },
+  };
+  const rows = trackPerformance({ series: mk(), pairs: ['EUR_USD'], priceAt: priceFn, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, ...gates });
+  assert.strictEqual(rows.length, 1);
+  const r = rows[0];
+  assert.ok(r.maxFavPips > 40, `peak well above 40 pips, got ${r.maxFavPips}`);
+  assert.ok(r.maxFavPips - r.favPips > 15, `current ~20 pips below the peak, gap ${r.maxFavPips - r.favPips}`);
+  assert.strictEqual(r.atMax, false, 'pulled back from the peak → not at a new max');
+  assert.ok(Math.abs(r.pipsFromMax - (r.maxFavPips - r.favPips)) < 1e-6, 'pipsFromMax = peak − current');
+});
+
 test('renkoWindowMs>0 ranks by NET in-trend bricks (per-pair-calibrated step), curRun breaks ties', () => {
   const M15c = 15 * 60 * 1000, Nc = 100;
   const msC = Array.from({ length: Nc }, (_, i) => Date.parse('2026-12-01T00:00:00Z') + i * M15c);

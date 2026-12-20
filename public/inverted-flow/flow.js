@@ -553,6 +553,7 @@
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
       +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent) — green favourable, red adverse">Move&nbsp;%</th>'
       +'<th class="num" title="Favourable PIPS moved SINCE THE TRIGGER (the full trade so far), signed by the trade direction — green favourable, red adverse">Pips</th>'
+      +'<th class="num" title="MAX favourable pips reached since the trigger (the peak of the move). ⤒ = currently at a NEW maximum; ↓ −N = pulled back N pips from the peak (pips decreasing).">Max</th>'
       +'<th class="num" title="Renko brick size for this pair = '+RM+'× its mean per-bar % move over the last '+RW+'h. Calibrated per pair so one brick is a comparable real move for every pair.">Step</th>'
       +'<th class="num" title="Renko bricks over the last '+RW+'h: in-trend (with the trade) vs counter-trend (against). Each brick is one Step-sized move; counter-bricks mark pullbacks.">Bricks&nbsp;(in/vs)</th>'
       +'<th class="num" title="PRIMARY RANK — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress: the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first.">Net</th>'
@@ -572,6 +573,11 @@
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
       var pipsTxt=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
       var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
+      // max favourable pips reached (MFE) + whether at a new max or decreasing from it
+      var maxTxt, maxCol, maxTip;
+      if(r.maxFavPips==null){ maxTxt='—'; maxCol='var(--muted)'; maxTip=''; }
+      else if(r.atMax){ maxTxt=((r.maxFavPips>=0?'+':'')+Number(r.maxFavPips).toFixed(1))+' <span style="font-weight:800">⤒</span>'; maxCol='var(--up)'; maxTip='at a new maximum'; }
+      else { maxTxt=((r.maxFavPips>=0?'+':'')+Number(r.maxFavPips).toFixed(1))+' <span style="font-size:10px">↓'+Number(r.pipsFromMax||0).toFixed(1)+'</span>'; maxCol='var(--dn)'; maxTip='down '+Number(r.pipsFromMax||0).toFixed(1)+' pips from the peak (decreasing)'; }
       var trTs=r.triggerUtc?eatStamp(Date.parse(r.triggerUtc)):'—';
       var durAgo=r.durationMs!=null?(durStr(r.durationMs)+' elapsed'):'';
       // RENKO — step %, in/counter bricks, net (primary, bold), current run
@@ -588,6 +594,7 @@
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
         +'<td class="num" style="color:'+col+'" title="favourable pips since trigger">'+pipsTxt+'</td>'
+        +'<td class="num" style="color:'+maxCol+'" title="'+maxTip+'">'+maxTxt+'</td>'
         +'<td class="num mut">'+step+'</td>'
         +'<td class="num">'+bricks+'</td>'
         +'<td class="num" style="color:'+nbCol+';font-weight:800">'+nb+'</td>'
