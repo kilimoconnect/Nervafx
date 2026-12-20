@@ -135,6 +135,24 @@ function bosBarsForPair(h1, h4, timelineMs) {
   return out;
 }
 
+// INFORMATIONAL 15-minute BoS over the last `lookback` (default 24) COMPLETED M15 candles, using the
+// SAME prior-2-bar range-break rule as H1/H4. Scans the window and returns the direction of the MOST
+// RECENT break ('up' | 'down' | null). Badge only — it NEVER gates membership, triggering or ranking.
+function m15BosLast24(candles, cutoffMs, lookback) {
+  lookback = lookback || 24;
+  const cs = (candles || []).map((c) => ({ openMs: (c.openMs != null ? c.openMs : Date.parse(c.time)), high: +c.high, low: +c.low, close: +c.close }))
+    .filter((x) => isFinite(x.openMs) && isFinite(x.close) && isFinite(x.high) && isFinite(x.low) && (x.openMs + M15_MS) <= cutoffMs)
+    .sort((a, b) => a.openMs - b.openMs);
+  if (cs.length < 3) return null;
+  let dir = null;
+  for (let i = Math.max(2, cs.length - lookback); i < cs.length; i++) {
+    const hi = Math.max(cs[i - 1].high, cs[i - 2].high), lo = Math.min(cs[i - 1].low, cs[i - 2].low), cl = cs[i].close;
+    if (!isFinite(hi) || !isFinite(lo)) continue;
+    if (cl > hi) dir = 'up'; else if (cl < lo) dir = 'down';
+  }
+  return dir;
+}
+
 // Break-of-structure on a currency index using the SAME H1 prior-2 rule the pairs and the email alert
 // use, so a currency's ⚡ BoS badge means exactly what a pair's does. The index has no native OHLC, so
 // H1 "candles" are built from the M15 basket snapshots bucketed to fixed UTC hour boundaries (OHLC from
@@ -825,7 +843,10 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const RENKO_STEP_MULT = Number(process.env.NFX_PERF_RENKO_MULT) || 3;
       const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
-      const list = rows.map((r) => ({
+      const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
+      const list = rows.map((r) => {
+        const m15d = m15BosLast24(cd.byPair[r.pair], cd.cutoffMs, M15_BOS_LOOKBACK);
+        return ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
         favPips: Math.round(r.favPips * 10) / 10, favPct: Math.round(r.favPct * 1000) / 1000,
@@ -843,12 +864,14 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         windowHours: r.windowHours == null ? null : Math.round(r.windowHours * 10) / 10,
         entryStep: entrySteps[r.pair] || null,
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
-      }));
+        m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
+      });
+      });
       return ({
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         rows: list,
-        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'netBricks', rankFactors: ['netBricks', 'curRun'], renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3 },
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'netBricks', rankFactors: ['netBricks', 'curRun'], renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK },
         coverage: coverageForIndex(cd.built),
         disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). RANKED by NET RENKO BRICKS over the last 48 hours — a noise-filtered measure of directional progress. Each pair\'s own midpoint closes over the trailing 48h are turned into a Renko brick series whose STEP (brick size) is calibrated to that pair\'s OWN recent movement (3× its mean per-bar % move in the window), so one brick is a comparable "real move" for EVERY pair regardless of its natural volatility. Net bricks = in-trend bricks − counter-trend bricks (signed by the trade direction): the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first. Ties are broken by the current in-trend run (consecutive in-trend bricks right now; 0 if the latest brick is a counter-brick, i.e. the pair is pulling back this moment). The Move column shows the full favourable move since the trigger. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (favourable over the window, not decelerating) · Slowing (favourable, decelerating) · Against (moving against the trade). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
       });
@@ -1083,3 +1106,4 @@ module.exports = async function handler(req, res) {
 module.exports.maxDuration = 120;
 module.exports.computeCompareData = computeCompareData;
 module.exports.computePerformanceData = computePerformanceData;
+module.exports.m15BosLast24 = m15BosLast24;

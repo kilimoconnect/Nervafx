@@ -533,6 +533,7 @@
     var WH=(d.meta&&d.meta.rankWindowHours)||24;   // recent move horizon (hours), from the API
     var RW=(d.meta&&d.meta.renkoWindowHours)||48;  // Renko ranking window (hours)
     var RM=(d.meta&&d.meta.renkoStepMult)||3;      // Renko step multiple
+    var MB=(d.meta&&d.meta.m15BosBars)||24;        // 15M BoS lookback (candles) — informational badge only
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Pair Performance · tracked alert setups</h3>'
       +'<div class="cmpMeta">each pair that qualified for the alert, from its <b>first trigger</b> until the <b>direction flips</b> · move = the pair’s own price in the trade direction since the trigger · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
@@ -568,6 +569,8 @@
       // no H4 BoS now, but the last closed candle closed in the trend direction — early in-trend momentum
       var closeIn=(!r.h4NowAligned && r.lastCloseInTrend===true);
       var ctag=closeIn?(' <span class="closetag" title="No H4 break-of-structure yet, but the last completed candle closed in the trade direction (early in-trend momentum)">'+(r.leanUp?'▲':'▼')+' last close</span>'):'';
+      // INFORMATIONAL 15-minute BoS over the last MB M15 candles — a badge only, NOT a gate (never affects membership, triggering or ranking)
+      var m15b=r.m15Bos?(' <span class="m15tag '+(r.m15Bos==='up'?'up':'dn')+'" title="Information only — NOT a gate. Most recent 15-minute break of structure within the last '+MB+' M15 candles was '+(r.m15Bos==='up'?'UP':'DOWN')+(r.m15BosAligned?' (in the trade direction)':' (AGAINST the trade direction)')+'">15M BoS '+(r.m15Bos==='up'?'▲':'▼')+'</span>'):'';
       var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
@@ -589,7 +592,7 @@
       var barw=Math.max(3,Math.round(Math.abs(r.netBricks||0)/maxQ*100));
       var barCol=(r.netBricks==null||r.netBricks<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+disp+ls+h4b+ctag+'</td>'
+        +'<td class="pair">'+disp+ls+h4b+ctag+m15b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
