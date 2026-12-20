@@ -759,6 +759,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const pseudoObs = timelineMs.map((m) => ({ ms: m }));
       // Per-pair M15 close lookup for the pair's own price at any bar.
       const closeByPair = {};
+      const h1CloseByPair = {};
       activePairs.forEach((p) => {
         bosByBar[p] = bosBarsForPair(cd.h1ByPair[p], cd.h4ByPair[p], timelineMs);
         dailyByBar[p] = dailyBosBars(cd.byPair[p], timelineMs, { lookback: 7, intMs: M15_MS });
@@ -775,6 +776,10 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         const arr = (cd.byPair[p] || []).map((c) => ({ ms: (c.openMs != null ? c.openMs : Date.parse(c.time)) + M15_MS, close: +c.close }))
           .filter((x) => isFinite(x.ms) && isFinite(x.close)).sort((a, b) => a.ms - b.ms);
         closeByPair[p] = arr;
+        // COMPLETED H1 closes (ms = H1 completion time ≤ cutoff) — used for the MFE (peak pips) on H1 closes.
+        const h1arr = (cd.h1ByPair[p] || []).map((c) => ({ ms: (c.openMs != null ? c.openMs : Date.parse(c.time)) + 3600000, close: +c.close }))
+          .filter((x) => isFinite(x.ms) && isFinite(x.close) && x.ms <= cd.cutoffMs).sort((a, b) => a.ms - b.ms);
+        h1CloseByPair[p] = h1arr;
       });
       const priceAt = (pair, atMs) => {
         const arr = closeByPair[pair]; if (!arr || !arr.length) return null;
@@ -785,6 +790,13 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       // Ordered closes in [fromMs, toMs] for the trend-cleanliness (efficiency) factor.
       const pricePath = (pair, fromMs, toMs) => {
         const arr = closeByPair[pair]; if (!arr || !arr.length) return null;
+        const out = [];
+        for (let i = 0; i < arr.length; i++) { const m = arr[i].ms; if (m < fromMs) continue; if (m > toMs) break; out.push(arr[i].close); }
+        return out;
+      };
+      // Ordered H1 COMPLETED closes in [fromMs, toMs] — the path used for the MFE (peak pips) on H1 closes.
+      const h1PricePath = (pair, fromMs, toMs) => {
+        const arr = h1CloseByPair[pair]; if (!arr || !arr.length) return null;
         const out = [];
         for (let i = 0; i < arr.length; i++) { const m = arr[i].ms; if (m < fromMs) continue; if (m > toMs) break; out.push(arr[i].close); }
         return out;
@@ -811,7 +823,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const PERF_WINDOW_MS = (Number(process.env.NFX_PERF_WINDOW_HOURS) || 24) * 3600000;
       const RENKO_WINDOW_MS = (Number(process.env.NFX_PERF_RENKO_HOURS) || 48) * 3600000;
       const RENKO_STEP_MULT = Number(process.env.NFX_PERF_RENKO_MULT) || 3;
-      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const list = rows.map((r) => ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,

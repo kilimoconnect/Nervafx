@@ -124,6 +124,9 @@ function trackPerformance(opts) {
   // window. Efficiency = |net move| ÷ total path travelled (0..1): ~1 = a straight one-direction move,
   // near 0 = lots of back-and-forth for little net progress. Lets the rank reward CLEAN strong moves.
   const pricePath = (typeof opts.pricePath === 'function') ? opts.pricePath : null;
+  // MFE PRICE PATH: ordered H1 COMPLETED closes in [fromMs, toMs] for the maximum-favourable-excursion
+  // (peak pips) — measured on H1 closed prices, not the finer/noisier M15 path. Falls back to pricePath.
+  const mfePricePath = (typeof opts.mfePricePath === 'function') ? opts.mfePricePath : null;
   // RANKING WINDOW: measure the ranking factors (velocity + cleanliness) over a TRAILING window of this
   // many ms ending at the cutoff (e.g. 12h), capped at the episode start so a young setup never reaches
   // before its lean began. 0 (default) = the whole since-trigger span (the original behaviour). This makes
@@ -181,12 +184,14 @@ function trackPerformance(opts) {
     const pip = pipOf(pair) || 0.0001;
     const favPips = fav / pip;
     const favPct = (fav / entryPrice) * 100;
-    // MAXIMUM FAVOURABLE EXCURSION (MFE): the PEAK favourable pips reached at any completed close from the
-    // trigger to now, over the pair's own closes. pipsFromMax = how far the current pips sit BELOW that
-    // peak (0 = at the peak). Lets the view show whether the pair is making a NEW maximum or pulling back.
+    // MAXIMUM FAVOURABLE EXCURSION (MFE): the PEAK favourable pips reached at any H1 COMPLETED close from
+    // the trigger to now (measured on H1 closed prices — not the noisier M15 path). pipsFromMax = how far
+    // the current pips sit BELOW that peak (0 = at the peak). Shows whether the pair is making a NEW
+    // maximum or pulling back. Falls back to the M15 pricePath only if no H1 path was provided.
     let maxFavPips = favPips, pipsFromMax = 0;
-    if (pricePath) {
-      const mp = pricePath(pair, triggerMs, ms[last]);
+    const mfePath = mfePricePath || pricePath;
+    if (mfePath) {
+      const mp = mfePath(pair, triggerMs, ms[last]);
       if (mp && mp.length) {
         let mx = -Infinity;
         for (let i = 0; i < mp.length; i++) { const c = mp[i]; if (!(c > 0) || !isFinite(c)) continue; const f = (baseUp ? (c - entryPrice) : (entryPrice - c)) / pip; if (f > mx) mx = f; }

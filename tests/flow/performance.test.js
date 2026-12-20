@@ -354,6 +354,14 @@ test('maxFavPips tracks the PEAK favourable pips (MFE); atMax/pipsFromMax reflec
   assert.ok(r.maxFavPips - r.favPips > 15, `current ~20 pips below the peak, gap ${r.maxFavPips - r.favPips}`);
   assert.strictEqual(r.atMax, false, 'pulled back from the peak → not at a new max');
   assert.ok(Math.abs(r.pipsFromMax - (r.maxFavPips - r.favPips)) < 1e-6, 'pipsFromMax = peak − current');
+
+  // When an mfePricePath (H1 closes) is supplied, the MFE uses IT, not the finer pricePath. Here the H1
+  // path tops out LOWER than the M15 peak, so maxFavPips must follow the H1 path (clearly below the M15 one).
+  const h1Path = () => [1.1000, 1.1020, 1.1035, 1.1030];   // H1 closes top at 1.1035 (< the M15 peak ~1.1050)
+  const rows2 = trackPerformance({ series: mk(), pairs: ['EUR_USD'], priceAt: priceFn, pipOf: () => 0.0001,
+    hourlyVolPct: () => 0.10, pricePath, mfePricePath: h1Path, ...gates });
+  assert.ok(rows2[0].maxFavPips > 0 && rows2[0].maxFavPips < r.maxFavPips - 10,
+    `MFE follows the lower H1 path (${rows2[0].maxFavPips}) vs the M15 peak (${r.maxFavPips})`);
 });
 
 test('renkoWindowMs>0 ranks by NET in-trend bricks (per-pair-calibrated step), curRun breaks ties', () => {
