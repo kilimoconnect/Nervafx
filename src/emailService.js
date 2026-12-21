@@ -1639,6 +1639,17 @@ function perfTopEmail(data) {
     const a = r.leanUp ? '▲' : '▼';
     return `<span style="color:${c};border:1px dotted #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">15M BoS ${a}</span>`;
   };
+  // Per-pair momentum status — mirrors the page (⚡ Strong · ↘ Slowing · ✕ Against · • Positive).
+  const statusPill = (s) => {
+    const map = {
+      strong: ['⚡ Strong', '#22c55e', 'rgba(34,197,94,0.15)', '#22c55e'],
+      slowing: ['↘ Slowing', '#fbbf24', 'rgba(240,185,11,0.14)', 'rgba(240,185,11,0.8)'],
+      negative: ['✕ Against', '#ef4444', 'rgba(239,68,68,0.14)', '#ef4444'],
+      positive: ['• Positive', '#94a3b8', 'rgba(148,163,184,0.12)', '#475569'],
+    };
+    const m = map[s] || map.positive;
+    return `<span style="color:${m[1]};background:${m[2]};border:1px solid ${m[3]};border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">${m[0]}</span>`;
+  };
 
   const rowHtml = rows.map((r, i) => {
     const up = !!r.leanUp;
@@ -1662,7 +1673,7 @@ function perfTopEmail(data) {
       <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
       <span style="color:${color};font-weight:800;font-size:15px;margin-left:8px">${up ? '▲' : '▼'} ${disp(r.pair)}</span>
       <span style="color:#94a3b8;font-size:12px;margin-left:8px">${up ? 'LONG' : 'SHORT'} · ${r.strong || ''} buy ▸ ${r.weak || ''} sell</span>
-      <span style="color:#e2e8f0;font-size:12px;font-weight:700;margin-left:8px">net ${net}</span>${bricks}${badge(r)}${m15Badge(r)}
+      <span style="color:#e2e8f0;font-size:12px;font-weight:700;margin-left:8px">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${m15Badge(r)}
       ${pipsLine}
     </div>`;
   }).join('');

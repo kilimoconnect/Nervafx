@@ -73,9 +73,9 @@ module.exports = async function handler(req, res) {
       const live = (data && data.available !== false && Array.isArray(data.rows)) ? data.rows : [];
       const _trg = new Date(asOfMs - 36 * 3600000).toISOString();
       const rows = live.length ? live : [
-        { pair: 'AUD_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'AUD', favPips: 142.0, maxFavPips: 142.0, pipsFromMax: 0, atMax: true, triggerUtc: _trg, netBricks: 13, renkoUp: 16, renkoDn: 3, h4NowAligned: true, lastCloseInTrend: true, m15Bos: 'down', m15BosAligned: true },
-        { pair: 'AUD_NZD', dir: 'down', leanUp: false, strong: 'NZD', weak: 'AUD', favPips: 63.5, maxFavPips: 71.0, pipsFromMax: 7.5, atMax: false, triggerUtc: _trg, netBricks: 11, renkoUp: 17, renkoDn: 6, h4NowAligned: false, lastCloseInTrend: true, m15Bos: 'up', m15BosAligned: false },
-        { pair: 'GBP_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'GBP', favPips: 88.2, maxFavPips: 95.0, pipsFromMax: 6.8, atMax: false, triggerUtc: _trg, netBricks: 10, renkoUp: 17, renkoDn: 7, h4NowAligned: true, lastCloseInTrend: true, m15Bos: 'down', m15BosAligned: true },
+        { pair: 'AUD_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'AUD', favPips: 142.0, maxFavPips: 142.0, pipsFromMax: 0, atMax: true, triggerUtc: _trg, netBricks: 13, renkoUp: 16, renkoDn: 3, status: 'strong', h4NowAligned: true, lastCloseInTrend: true, m15Bos: 'down', m15BosAligned: true },
+        { pair: 'AUD_NZD', dir: 'down', leanUp: false, strong: 'NZD', weak: 'AUD', favPips: 63.5, maxFavPips: 71.0, pipsFromMax: 7.5, atMax: false, triggerUtc: _trg, netBricks: 11, renkoUp: 17, renkoDn: 6, status: 'slowing', h4NowAligned: false, lastCloseInTrend: true, m15Bos: 'up', m15BosAligned: false },
+        { pair: 'GBP_USD', dir: 'down', leanUp: false, strong: 'USD', weak: 'GBP', favPips: 88.2, maxFavPips: 95.0, pipsFromMax: 6.8, atMax: false, triggerUtc: _trg, netBricks: 10, renkoUp: 17, renkoDn: 7, status: 'negative', h4NowAligned: true, lastCloseInTrend: true, m15Bos: 'down', m15BosAligned: true },
       ];
       const asOfUtc = new Date((data && data.asOfUtc) ? Date.parse(data.asOfUtc) : asOfMs).toISOString();
 
