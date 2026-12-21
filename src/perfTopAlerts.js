@@ -9,6 +9,9 @@
  *   (2) a current top-3 pair makes a NEW MAXIMUM — it is at its peak favourable pips right now AND
  *       that peak is higher than the max last emailed for the same trigger (de-duped so it fires once
  *       per new high, not every tick the pair sits at the peak).
+ * STRONG GATE: either event emails ONLY when at least one of the current top-3 pairs has status
+ * 'strong' (favourable and not decelerating). If none is strong, NO email is sent for either event,
+ * and state is not persisted — so the event still alerts once a top-3 pair turns strong.
  * The email body lists every tracked pair with its H4-BoS (blue) and last-closed-candle-in-trend
  * (amber) status, exactly as the page shows at that moment, with the new top-3 marked.
  *
@@ -107,6 +110,16 @@ async function runPerfTopAlerts(sb, opts = {}) {
     if (!changed && !newMax && !opts.force) {
       return finish({ ok: true, asOfUtc, top, prev, changed: false, reason: prev.length ? 'top 3 unchanged' : 'no tracked pairs' });
     }
+
+    // STRONG GATE — send ONLY if at least one of the current top-3 pairs has status 'strong' (moving
+    // favourably and not decelerating). If none is strong, suppress BOTH the top-3-change and the
+    // new-max email. State is NOT persisted while suppressed, so the event still alerts once a top-3
+    // pair turns strong. force bypasses the gate (manual/admin test).
+    const topStrong = topRows.some((r) => r && r.status === 'strong');
+    if (!topStrong && !opts.force) {
+      return finish({ ok: true, asOfUtc, top, prev, changed, newMax, sent: false, reason: 'suppressed: no Strong pair in top 3' });
+    }
+
     // Why we are sending — set change takes precedence; otherwise a new maximum on a top-3 pair.
     const event = changed ? 'change' : 'newmax';
     const sendReason = changed ? 'top3 changed' : ('new max: ' + newMaxPairs.map((p) => `${p.pair} ${p.maxFavPips.toFixed(1)}p`).join(', '));
