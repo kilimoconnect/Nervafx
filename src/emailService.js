@@ -1685,13 +1685,22 @@ function perfTopEmail(data) {
   const topLabel = top3.map((r) => `${disp(r.pair)} ${r.leanUp ? '▲' : '▼'}`);
   const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
   const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
-  const subject = `NervaFX — top 3 changed: ${topLabel.join(', ') || '—'} · ${_eatHm} EAT`;
+  // Two events share this template: a top-3 SET CHANGE, or a top-3 pair making a NEW MAXIMUM.
+  const isNewMax = data.event === 'newmax' && Array.isArray(data.newMaxPairs) && data.newMaxPairs.length > 0;
+  const nmLabel = isNewMax ? data.newMaxPairs.map((p) => `${disp(p.pair)} +${Number(p.maxFavPips).toFixed(1)}p`).join(', ') : '';
+  const subject = isNewMax
+    ? `NervaFX — new max: ${nmLabel} · ${_eatHm} EAT`
+    : `NervaFX — top 3 changed: ${topLabel.join(', ') || '—'} · ${_eatHm} EAT`;
+  const heading = isNewMax ? 'Pair Performance — new maximum ⤒' : 'Pair Performance — top 3 changed';
+  const subLine = isNewMax
+    ? `${_fmtEat(data.asOfUtc)} · ${nmLabel} hit a new peak · ranked by net Renko bricks over the last 48h`
+    : `${_fmtEat(data.asOfUtc)} · ranked by net Renko bricks over the last 48h${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}`;
 
   return {
     subject,
     html: baseLayout(`
-      <h2>Pair Performance — top 3 changed</h2>
-      <p class="sub">${_fmtEat(data.asOfUtc)} · ranked by net Renko bricks over the last 48h${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}</p>
+      <h2>${heading}</h2>
+      <p class="sub">${subLine}</p>
       <div class="section">
         <div class="section-label">Top 3 now</div>
         ${top3.map((r, i) => { const d = deltaSinceLast(r); return `<div style="padding:6px 0;color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)} <span style="color:#94a3b8;font-size:12px;font-weight:600">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} · <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger · <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</span></div>`; }).join('')}

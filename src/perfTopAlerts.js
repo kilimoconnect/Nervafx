@@ -3,9 +3,12 @@
 /**
  * Inverted Flow — Pair-Performance TOP-3 CHANGE email alert.
  *
- * The ONE market email NervaFX sends. It fires ONLY when the SET of the top-3 pairs on the Pair
- * Performance page (ranked by net Renko bricks over the last 48h) changes — i.e. a pair enters or
- * leaves the top 3. Re-orderings WITHIN the same three pairs do not re-alert (that would be noisy).
+ * The ONE market email NervaFX sends. It fires on either of two events:
+ *   (1) the SET of the top-3 pairs (ranked by net Renko bricks over the last 48h) changes — a pair
+ *       enters or leaves the top 3 (re-orderings within the same three do NOT re-alert); or
+ *   (2) a current top-3 pair makes a NEW MAXIMUM — it is at its peak favourable pips right now AND
+ *       that peak is higher than the max last emailed for the same trigger (de-duped so it fires once
+ *       per new high, not every tick the pair sits at the peak).
  * The email body lists every tracked pair with its H4-BoS (blue) and last-closed-candle-in-trend
  * (amber) status, exactly as the page shows at that moment, with the new top-3 marked.
  *
@@ -67,14 +70,29 @@ async function runPerfTopAlerts(sb, opts = {}) {
     const prev = (st && Array.isArray(st.top_pairs)) ? st.top_pairs : [];
     const changed = top.length > 0 && setKey(top) !== setKey(prev);
 
-    // Per-pair state at the LAST email, so the email can show "pips moved since the last email".
+    // Per-pair state at the LAST email, so the email can show "pips moved since the last email" and so a
+    // NEW-MAXIMUM can be detected against the max we last reported (not re-firing while a pair sits at max).
     const prevByPair = {};
     ((st && Array.isArray(st.snapshot)) ? st.snapshot : []).forEach((s) => {
-      if (s && s.pair) prevByPair[s.pair] = { favPips: s.favPips, triggerUtc: s.triggerUtc };
+      if (s && s.pair) prevByPair[s.pair] = { favPips: s.favPips, triggerUtc: s.triggerUtc, maxFavPips: s.maxFavPips };
     });
 
-    // Snapshot of the CURRENT board — includes favPips + triggerUtc so the NEXT email can diff against it.
-    const snapshot = rows.map((r) => ({ pair: r.pair, dir: r.dir, net: r.netBricks, h4: !!r.h4NowAligned, lastClose: r.lastCloseInTrend === true, favPips: r.favPips, triggerUtc: r.triggerUtc }));
+    // SECOND TRIGGER — a current TOP-3 pair is making a NEW MAXIMUM: it is at its peak right now (atMax)
+    // AND that peak is higher than the max we last emailed for the SAME trigger (or it is a fresh episode
+    // with no prior max recorded). De-duped by the stored snapshot max, so it fires once per new high, not
+    // every tick the pair sits there. EPS guards floating-point noise.
+    const EPS = 0.1; // pips
+    const topRows = rows.slice(0, 3);
+    const newMaxPairs = topRows.filter((r) => {
+      if (!r.atMax || !(r.maxFavPips > 0) || !isFinite(r.maxFavPips)) return false;
+      const p = prevByPair[r.pair];
+      if (!p || p.triggerUtc !== r.triggerUtc || p.maxFavPips == null) return true; // fresh episode / never reported
+      return r.maxFavPips > p.maxFavPips + EPS;                                     // exceeded the last-emailed peak
+    }).map((r) => ({ pair: r.pair, maxFavPips: r.maxFavPips }));
+    const newMax = newMaxPairs.length > 0;
+
+    // Snapshot of the CURRENT board — includes favPips, maxFavPips + triggerUtc so the NEXT email can diff.
+    const snapshot = rows.map((r) => ({ pair: r.pair, dir: r.dir, net: r.netBricks, h4: !!r.h4NowAligned, lastClose: r.lastCloseInTrend === true, favPips: r.favPips, maxFavPips: r.maxFavPips, triggerUtc: r.triggerUtc }));
 
     // 3) First run ever → establish the baseline without emailing.
     if (firstRun && !opts.force) {
@@ -86,9 +104,12 @@ async function runPerfTopAlerts(sb, opts = {}) {
       return finish({ ok: true, asOfUtc, top, changed: false, reason: 'seeded baseline (first run)' });
     }
 
-    if (!changed && !opts.force) {
+    if (!changed && !newMax && !opts.force) {
       return finish({ ok: true, asOfUtc, top, prev, changed: false, reason: prev.length ? 'top 3 unchanged' : 'no tracked pairs' });
     }
+    // Why we are sending — set change takes precedence; otherwise a new maximum on a top-3 pair.
+    const event = changed ? 'change' : 'newmax';
+    const sendReason = changed ? 'top3 changed' : ('new max: ' + newMaxPairs.map((p) => `${p.pair} ${p.maxFavPips.toFixed(1)}p`).join(', '));
 
     // 4) Recipients (admin-managed; shared with the old alert list).
     const { data: recRows, error: recErr } = await sb
@@ -97,15 +118,15 @@ async function runPerfTopAlerts(sb, opts = {}) {
     const recipients = [...new Set((recRows || []).map((r) => String(r.email || '').trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))];
 
     if (dry) {
-      return { ok: true, dry: true, asOfUtc, top, prev, changed: true, recipients: recipients.length, rows: rows.length };
+      return { ok: true, dry: true, asOfUtc, top, prev, changed, newMax, event, reason: sendReason, recipients: recipients.length, rows: rows.length };
     }
-    // No recipients → do NOT persist, so the change still alerts once a recipient is added.
+    // No recipients → do NOT persist, so the event still alerts once a recipient is added.
     if (!recipients.length) {
-      return finish({ ok: true, asOfUtc, top, prev, changed: true, recipients: 0, sent: false, reason: 'no active recipients' });
+      return finish({ ok: true, asOfUtc, top, prev, changed, newMax, event, recipients: 0, sent: false, reason: 'no active recipients' });
     }
 
     // 5) One batched email (force:true — intended alert path, exempt from the global send guard).
-    const template = perfTopEmail({ asOfUtc, rows, prevTop: prev, prevByPair });
+    const template = perfTopEmail({ asOfUtc, rows, prevTop: prev, prevByPair, event, newMaxPairs });
     const result = await sendBulk(recipients, template, { force: true });
     const sent = Array.isArray(result) && result.length > 0;
 
@@ -116,7 +137,7 @@ async function runPerfTopAlerts(sb, opts = {}) {
         { onConflict: 'id' });
     }
 
-    return finish({ ok: true, asOfUtc, top, prev, changed: true, recipients: recipients.length, sent });
+    return finish({ ok: true, asOfUtc, top, prev, changed, newMax, event, reason: sendReason, recipients: recipients.length, sent });
   } catch (e) {
     if (!dry) await recordRun(sb, source, { changed: false, sent: false, reason: 'ERROR: ' + ((e && e.message) || e) });
     throw e;
