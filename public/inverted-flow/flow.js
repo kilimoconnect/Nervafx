@@ -569,9 +569,9 @@
       // no H4 BoS now, but the last closed candle closed in the trend direction — early in-trend momentum
       var closeIn=(!r.h4NowAligned && r.lastCloseInTrend===true);
       var ctag=closeIn?(' <span class="closetag" title="No H4 break-of-structure yet, but the last completed candle closed in the trade direction (early in-trend momentum)">'+(r.leanUp?'▲':'▼')+' last close</span>'):'';
-      // INFORMATIONAL 15-minute BoS (swing break) over the last MB M15 candles — shown ONLY when it agrees
-      // with the trade direction. Badge only, NOT a gate (never affects membership, triggering or ranking).
-      var m15b=(r.m15Bos && r.m15BosAligned)?(' <span class="m15tag '+(r.leanUp?'up':'dn')+'" title="Information only — NOT a gate. A 15-minute swing break of structure in the trade direction occurred within the last '+MB+' M15 candles.">15M BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // INFORMATIONAL 15-minute BoS = the latest completed M15 candle closed beyond the prior MB-candle
+      // high/low — shown ONLY when it agrees with the trade direction. Badge only, NOT a gate.
+      var m15b=(r.m15Bos && r.m15BosAligned)?(' <span class="m15tag '+(r.leanUp?'up':'dn')+'" title="Information only — NOT a gate. The latest completed 15-minute candle closed '+(r.leanUp?'above the HIGH':'below the LOW')+' of the previous '+MB+' M15 candles (in the trade direction).">15M BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
