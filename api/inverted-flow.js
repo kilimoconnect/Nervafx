@@ -135,20 +135,38 @@ function bosBarsForPair(h1, h4, timelineMs) {
   return out;
 }
 
-// INFORMATIONAL 15-minute BoS over the last `lookback` (default 24) COMPLETED M15 candles, using the
-// SAME prior-2-bar range-break rule as H1/H4. Scans the window and returns the direction of the MOST
-// RECENT break ('up' | 'down' | null). Badge only — it NEVER gates membership, triggering or ranking.
+// INFORMATIONAL 15-minute BoS over the last `lookback` (default 24) COMPLETED M15 candles, using a
+// SWING-based break of structure (not the prior-2-bar rule — on M15 that fires on 1-2 pip noise). A
+// swing HIGH is a fractal pivot whose high tops the K bars on each side (swing LOW: its low undercuts
+// them), K = `M15_BOS_PIVOT_K` (default 2). A BoS-UP = a candle CLOSES above the most recent confirmed
+// prior swing high; BoS-DOWN = closes below the most recent confirmed prior swing low. Returns the
+// direction of the MOST RECENT such break within the window ('up' | 'down' | null). Badge only — it
+// NEVER gates membership, triggering or ranking.
+const M15_BOS_PIVOT_K = Number(process.env.NFX_PERF_M15BOS_K) || 2;
 function m15BosLast24(candles, cutoffMs, lookback) {
   lookback = lookback || 24;
-  const cs = (candles || []).map((c) => ({ openMs: (c.openMs != null ? c.openMs : Date.parse(c.time)), high: +c.high, low: +c.low, close: +c.close }))
+  const K = M15_BOS_PIVOT_K;
+  const all = (candles || []).map((c) => ({ openMs: (c.openMs != null ? c.openMs : Date.parse(c.time)), high: +c.high, low: +c.low, close: +c.close }))
     .filter((x) => isFinite(x.openMs) && isFinite(x.close) && isFinite(x.high) && isFinite(x.low) && (x.openMs + M15_MS) <= cutoffMs)
     .sort((a, b) => a.openMs - b.openMs);
-  if (cs.length < 3) return null;
-  let dir = null;
-  for (let i = Math.max(2, cs.length - lookback); i < cs.length; i++) {
-    const hi = Math.max(cs[i - 1].high, cs[i - 2].high), lo = Math.min(cs[i - 1].low, cs[i - 2].low), cl = cs[i].close;
-    if (!isFinite(hi) || !isFinite(lo)) continue;
-    if (cl > hi) dir = 'up'; else if (cl < lo) dir = 'down';
+  const win = all.slice(Math.max(0, all.length - lookback));
+  if (win.length < 2 * K + 2) return null;
+  let lastSH = null, lastSL = null, dir = null;
+  for (let i = 0; i < win.length; i++) {
+    // Confirm the fractal pivot centred K bars back (all data used is at or before bar i → no look-ahead).
+    const p = i - K;
+    if (p >= K) {
+      const hp = win[p].high, lp = win[p].low;
+      let isSH = true, isSL = true;
+      for (let j = p - K; j <= p + K; j++) { if (j === p) continue; if (win[j].high >= hp) isSH = false; if (win[j].low <= lp) isSL = false; }
+      if (isSH) lastSH = hp;
+      if (isSL) lastSL = lp;
+    }
+    // Break of structure: a close beyond the most recent confirmed prior swing. Reset that side after a
+    // break so the next break needs a fresh swing (prevents one swing counting repeatedly).
+    const cl = win[i].close;
+    if (lastSH != null && cl > lastSH) { dir = 'up'; lastSH = null; }
+    else if (lastSL != null && cl < lastSL) { dir = 'down'; lastSL = null; }
   }
   return dir;
 }

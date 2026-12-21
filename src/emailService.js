@@ -1631,12 +1631,12 @@ function perfTopEmail(data) {
     if (r.lastCloseInTrend === true) return `<span style="color:#fbbf24;background:rgba(240,185,11,0.14);border:1px dashed rgba(240,185,11,0.8);border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">last close ${arrow}</span>`;
     return `<span style="color:#475569;font-size:11px;margin-left:8px">—</span>`;
   };
-  // INFORMATIONAL 15-minute BoS (last 24 M15 candles) — badge only, NEVER a gate. Dotted/muted so it reads
-  // as a note; arrow coloured by the break direction (green up / red down).
+  // INFORMATIONAL 15-minute BoS (swing break, last 24 M15 candles) — shown ONLY when aligned with the
+  // trade direction. Badge only, NEVER a gate. Dotted/muted so it reads as a note.
   const m15Badge = (r) => {
-    if (!r.m15Bos) return '';
-    const c = r.m15Bos === 'up' ? '#22c55e' : '#ef4444';
-    const a = r.m15Bos === 'up' ? '▲' : '▼';
+    if (!r.m15Bos || !r.m15BosAligned) return '';
+    const c = r.leanUp ? '#22c55e' : '#ef4444';
+    const a = r.leanUp ? '▲' : '▼';
     return `<span style="color:${c};border:1px dotted #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">15M BoS ${a}</span>`;
   };
 
