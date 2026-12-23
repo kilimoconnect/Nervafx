@@ -48,6 +48,22 @@ test('strong gate: top-3 CHANGE with NO strong pair in top 3 → suppressed (no 
   assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
 });
 
+test('H4 gate: top-3 CHANGE with a Strong pair but NO H4 BoS in top 3 → suppressed', async () => {
+  sentCount = 0;
+  FAKE = board([
+    mkRow('EUR_AUD', 'strong', { h4NowAligned: false }),
+    mkRow('EUR_NZD', 'slowing', { h4NowAligned: false }),
+    mkRow('GBP_USD', 'slowing', { h4NowAligned: false }),
+  ]);
+  const sb = makeSb({ top_pairs: ['AAA', 'BBB', 'CCC'], snapshot: [] });
+  const out = await runPerfTopAlerts(sb, { source: 'test' });
+  assert.strictEqual(out.changed, true);
+  assert.strictEqual(out.sent, false);
+  assert.match(out.reason, /no H4 BoS/);
+  assert.strictEqual(sentCount, 0);
+  assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
+});
+
 test('strong gate: top-3 CHANGE WITH a strong pair in top 3 → sends', async () => {
   sentCount = 0;
   FAKE = board([mkRow('EUR_AUD', 'strong'), mkRow('EUR_NZD', 'negative'), mkRow('GBP_USD', 'slowing')]);
