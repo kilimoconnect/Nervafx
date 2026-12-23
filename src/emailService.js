@@ -1480,6 +1480,17 @@ function _fmtEat(iso) {
   return `${days[d.getUTCDay()]}, ${d.getUTCDate()} ${mon[d.getUTCMonth()]} ${hh}:${mm} EAT`;
 }
 
+// Compact elapsed-time label from a (weekend-excluded) duration in ms: "45m", "8h 10m", "2d 3h".
+function _durStr(ms) {
+  if (ms == null || !isFinite(ms) || ms < 0) return '';
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 24) return h + 'h' + (mm ? ' ' + mm + 'm' : '');
+  const d = Math.floor(h / 24), hh = h % 24;
+  return d + 'd' + (hh ? ' ' + hh + 'h' : '');
+}
+
 function bosAlertEmail(data) {
   const pairs = (data && data.pairs) || [];
   // Currency DIRECTION-SHIFT highlight: a map currency -> 'up'|'down' for currencies whose last 3 confirmed
@@ -1627,8 +1638,8 @@ function perfTopEmail(data) {
   // Per-pair status badge — mirrors the page: H4 BoS now (blue) OR last candle closed in-trend (amber).
   const badge = (r) => {
     const arrow = r.leanUp ? '▲' : '▼';
-    if (r.h4NowAligned) return `<span style="color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">H4 BoS ${arrow}</span>`;
-    if (r.lastCloseInTrend === true) return `<span style="color:#fbbf24;background:rgba(240,185,11,0.14);border:1px dashed rgba(240,185,11,0.8);border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">last close ${arrow}</span>`;
+    if (r.h4NowAligned) return `<span style="display:inline-block;white-space:nowrap;color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">H4 BoS ${arrow}</span>`;
+    if (r.lastCloseInTrend === true) return `<span style="display:inline-block;white-space:nowrap;color:#fbbf24;background:rgba(240,185,11,0.14);border:1px dashed rgba(240,185,11,0.8);border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">last close ${arrow}</span>`;
     return `<span style="color:#475569;font-size:11px;margin-left:8px">—</span>`;
   };
   // INFORMATIONAL 15-minute BoS (swing break, last 24 M15 candles) — shown ONLY when aligned with the
@@ -1637,7 +1648,7 @@ function perfTopEmail(data) {
     if (!r.m15Bos || !r.m15BosAligned) return '';
     const c = r.leanUp ? '#22c55e' : '#ef4444';
     const a = r.leanUp ? '▲' : '▼';
-    return `<span style="color:${c};border:1px dotted #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">15M BoS ${a}</span>`;
+    return `<span style="display:inline-block;white-space:nowrap;color:${c};border:1px dotted #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">15M BoS ${a}</span>`;
   };
   // Per-pair momentum status — mirrors the page (⚡ Strong · ↘ Slowing · ✕ Against · • Positive).
   const statusPill = (s) => {
@@ -1648,7 +1659,7 @@ function perfTopEmail(data) {
       positive: ['• Positive', '#94a3b8', 'rgba(148,163,184,0.12)', '#475569'],
     };
     const m = map[s] || map.positive;
-    return `<span style="color:${m[1]};background:${m[2]};border:1px solid ${m[3]};border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">${m[0]}</span>`;
+    return `<span style="display:inline-block;white-space:nowrap;color:${m[1]};background:${m[2]};border:1px solid ${m[3]};border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">${m[0]}</span>`;
   };
 
   const rowHtml = rows.map((r, i) => {
@@ -1662,18 +1673,24 @@ function perfTopEmail(data) {
     const maxState = r.atMax
       ? `<span style="color:#22c55e;font-weight:700;margin-left:4px">⤒ new max</span>`
       : `<span style="color:#f59e0b;font-weight:700;margin-left:4px">↓ ${r.pipsFromMax == null ? '' : Math.abs(r.pipsFromMax).toFixed(1) + 'p'} from peak</span>`;
-    const pipsLine = `<div style="margin-top:4px;font-size:12px">
-      <span style="color:${col(r.favPips)};font-weight:700">${fp(r.favPips)}</span><span style="color:#64748b"> since trigger</span>
-      <span style="color:#475569;margin:0 6px">·</span>
-      <span style="color:${col(d.val)};font-weight:700">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : '<span style="color:#64748b"> since last email</span>'}
-      <span style="color:#475569;margin:0 6px">·</span>
-      <span style="color:#64748b">max </span><span style="color:${col(r.maxFavPips)};font-weight:700">${fp(r.maxFavPips)}</span>${maxState}
+    const elapsed = _durStr(r.durationMs);
+    // Each pips fact on its own line so nothing overflows on a narrow phone screen.
+    const pipsLine = `<div style="margin-top:7px;font-size:13px;line-height:1.5">
+      <div><span style="color:${col(r.favPips)};font-weight:700">${fp(r.favPips)}</span> <span style="color:#64748b">since trigger</span></div>
+      <div><span style="color:${col(d.val)};font-weight:700">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : '<span style="color:#64748b"> since last email</span>'}</div>
+      <div><span style="color:#64748b">max </span><span style="color:${col(r.maxFavPips)};font-weight:700">${fp(r.maxFavPips)}</span>${maxState}</div>
     </div>`;
-    return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:9px 14px;margin:5px 0">
-      <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
-      <span style="color:${color};font-weight:800;font-size:15px;margin-left:8px">${up ? '▲' : '▼'} ${disp(r.pair)}</span>
-      <span style="color:#94a3b8;font-size:12px;margin-left:8px">${up ? 'LONG' : 'SHORT'} · ${r.strong || ''} buy ▸ ${r.weak || ''} sell</span>
-      <span style="color:#e2e8f0;font-size:12px;font-weight:700;margin-left:8px">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${m15Badge(r)}
+    // Mobile-friendly card: each logical group on its OWN line (inline spans wrapped mid-word on phones).
+    return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:11px 14px;margin:7px 0">
+      <div style="font-size:15px;font-weight:800;color:${color};line-height:1.35">
+        <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
+        ${up ? '▲' : '▼'} ${disp(r.pair)}
+        <span style="color:#94a3b8;font-size:12px;font-weight:700">${up ? 'LONG' : 'SHORT'}</span>
+      </div>
+      <div style="font-size:12px;color:#94a3b8;margin-top:3px">${r.strong || ''} buy ▸ ${r.weak || ''} sell${elapsed ? ` <span style="color:#475569">·</span> <span style="color:#cbd5e1">${elapsed} elapsed</span>` : ''}</div>
+      <div style="margin-top:7px;line-height:2.1">
+        <span style="color:#e2e8f0;font-size:12px;font-weight:700">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${m15Badge(r)}
+      </div>
       ${pipsLine}
     </div>`;
   }).join('');
@@ -1693,8 +1710,8 @@ function perfTopEmail(data) {
     : `NervaFX — top 3 changed: ${topLabel.join(', ') || '—'} · ${_eatHm} EAT`;
   const heading = isNewMax ? 'Pair Performance — new maximum ⤒' : 'Pair Performance — top 3 changed';
   const subLine = isNewMax
-    ? `${_fmtEat(data.asOfUtc)} · ${nmLabel} hit a new peak · ranked by net Renko bricks over the last 48h`
-    : `${_fmtEat(data.asOfUtc)} · ranked by net Renko bricks over the last 48h${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}`;
+    ? `${_fmtEat(data.asOfUtc)} · ${nmLabel} hit a new peak · ranked by H4 candle structure`
+    : `${_fmtEat(data.asOfUtc)} · ranked by H4 candle structure${prevTop.length ? ` · was: ${prevTop.map(disp).join(', ')}` : ''}`;
 
   return {
     subject,
@@ -1703,7 +1720,10 @@ function perfTopEmail(data) {
       <p class="sub">${subLine}</p>
       <div class="section">
         <div class="section-label">Top 3 now</div>
-        ${top3.map((r, i) => { const d = deltaSinceLast(r); return `<div style="padding:6px 0;color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)} <span style="color:#94a3b8;font-size:12px;font-weight:600">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} · <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger · <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</span></div>`; }).join('')}
+        ${top3.map((r, i) => { const d = deltaSinceLast(r); const el = _durStr(r.durationMs); return `<div style="padding:7px 0;border-bottom:1px solid rgba(30,41,59,0.6)">
+          <div style="color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)}${el ? ` <span style="color:#94a3b8;font-size:12px;font-weight:600">· ${el} elapsed</span>` : ''}</div>
+          <div style="color:#94a3b8;font-size:12px;font-weight:600;margin-top:2px">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} <span style="color:#475569">·</span> <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger <span style="color:#475569">·</span> <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</div>
+        </div>`; }).join('')}
       </div>
       <div class="section">
         <div class="section-label">All tracked pairs — BoS &amp; last-candle status</div>
