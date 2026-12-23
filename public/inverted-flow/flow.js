@@ -549,9 +549,7 @@
       if(s==='negative') return '<span class="pstat negative" title="Price is moving against the trade direction">✕ Against</span>';
       return '<span class="pstat positive" title="Profitable; acceleration not available from the loaded history">• Positive</span>';
     }
-    var hiddenAdv=(d.meta&&d.meta.hiddenAdverse)||0;
-    var hiddenTxt=hiddenAdv>0?(' · '+hiddenAdv+' hidden (negative pips since trigger)'):'';
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' shown'+hiddenTxt+' · '+nH4+' with an H4 BoS now (highlighted) · ranked by H4 CANDLE STRUCTURE over the last '+H4N+' 4-hour candles (net Renko bricks breaks ties)</span></h3>';
+    var h='<h3>Tracked pairs</h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
@@ -623,7 +621,6 @@
         +'<td><span class="bar" style="width:'+barw+'%;background:'+barCol+'"></span></td></tr>';
     });
     h+='</tbody></table>';
-    h+='<div class="sub" style="margin-top:6px">Ranked by <b>H4 candle structure</b> over the last <b>'+H4N+' completed 4-hour candles</b>. Each candle is scored for how strongly it agrees with the trade: a large <b>body</b> that CLOSES in the trade direction scores high (its colour/direction sets the sign), and <b>wicks</b> that reject the counter-trend side add to it while wicks fading the trade side subtract. <b>Newer</b> and <b>bigger</b> candles weigh more; the score runs <b>−1</b> (five candles firmly against) to <b>+1</b> (five decisive candles firmly in the trade direction). The dots show each candle oldest→newest — <b>●</b> closed in-trend, <b>○</b> against. <b>Net Renko bricks</b> over the last '+RW+'h breaks ties. <b>Move %</b> is the full trade since the trigger. A high score is <b>not</b> a buy signal — a pair can be structurally strong yet already overextended. UNVALIDATED research.</div>';
     wrap.innerHTML=h; host.appendChild(wrap);
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }
@@ -895,11 +892,7 @@
     // legend
     var leg=document.getElementById('legend');
     if(S.view==='performance'){
-      leg.innerHTML='<span class="k">tracked from first alert trigger → until the direction flips</span>'
-        +'<span class="k">move = pair price in the trade direction since trigger (pips · %)</span>'
-        +'<span class="k"><span class="sw up"></span> highlighted = an H4 BoS in the trade direction at the selected time</span>'
-        +'<span class="k">setups under 1h of elapsed time are hidden · weekends excluded</span>'
-        +'<span class="k">calculation-based · select date &amp; time to see the past</span>';
+      leg.innerHTML='';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
     }
     if(S.view==='participation'){
