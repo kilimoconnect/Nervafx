@@ -849,6 +849,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
       const H1_BOS_LOOKBACK = Number(process.env.NFX_PERF_H1BOS_BARS) || 6;
+      const H1_MS = 3600000; // H1 bar length (local; the module-level constant is H4_MS only)
       const H4_STRUCT_N = Number(process.env.NFX_PERF_H4STRUCT_N) || 5;
       const list = rows.map((r) => {
         const m15d = m15BosLast24(cd.byPair[r.pair], cd.cutoffMs, M15_BOS_LOOKBACK);
