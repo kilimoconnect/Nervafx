@@ -539,7 +539,7 @@
       +'<div class="cmpMeta">each pair that qualified for the alert, from its <b>first trigger</b> until the <b>direction flips</b> · move = the pair’s own price in the trade direction since the trigger · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var wrap=document.createElement('div'); wrap.className='pairrank';
-    if(!rows.length){ wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.</div>'; host.appendChild(wrap); return; }
+    if(!rows.length){ var hid=(d.meta&&d.meta.hiddenAdverse)||0; var msg=hid>0?('All '+hid+' tracked pair'+(hid===1?' is':'s are')+' currently below the trigger (negative pips) and hidden — they’ll reappear here when they turn positive.'):'No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.'; wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">'+msg+'</div>'; host.appendChild(wrap); return; }
     var maxQ=0, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.h4Struct!=null?r.h4Struct:0); if(a>maxQ)maxQ=a; if(r.h4NowAligned)nH4++; }); if(maxQ<=0)maxQ=1;
     var H4N=(d.meta&&d.meta.h4StructCandles)||5;
     // status → badge label + css class (strong/slowing/negative/positive)
@@ -549,7 +549,9 @@
       if(s==='negative') return '<span class="pstat negative" title="Price is moving against the trade direction">✕ Against</span>';
       return '<span class="pstat positive" title="Profitable; acceleration not available from the loaded history">• Positive</span>';
     }
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by H4 CANDLE STRUCTURE over the last '+H4N+' 4-hour candles (net Renko bricks breaks ties)</span></h3>';
+    var hiddenAdv=(d.meta&&d.meta.hiddenAdverse)||0;
+    var hiddenTxt=hiddenAdv>0?(' · '+hiddenAdv+' hidden (negative pips since trigger)'):'';
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' shown'+hiddenTxt+' · '+nH4+' with an H4 BoS now (highlighted) · ranked by H4 CANDLE STRUCTURE over the last '+H4N+' 4-hour candles (net Renko bricks breaks ties)</span></h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
