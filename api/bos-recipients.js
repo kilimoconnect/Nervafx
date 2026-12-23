@@ -144,4 +144,6 @@ module.exports = async function handler(req, res) {
   }
 };
 
-module.exports.maxDuration = 10;
+// The POST ?action=test path runs the full 28-pair computePerformanceData (≈16s cold), so 10s timed out
+// and Vercel returned a non-JSON error page. 60s gives comfortable headroom over a cold compute.
+module.exports.maxDuration = 60;
