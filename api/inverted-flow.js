@@ -136,13 +136,12 @@ function bosBarsForPair(h1, h4, timelineMs) {
   return out;
 }
 
-// INFORMATIONAL 15-minute BoS = a 24-candle RANGE BREAKOUT: the most recent COMPLETED M15 candle CLOSES
-// above the highest HIGH of the previous `lookback` (default 24) M15 candles ('up'), or below the lowest
-// LOW of them ('down'); otherwise null. Badge only — it NEVER gates membership, triggering or ranking.
-function m15BosLast24(candles, cutoffMs, lookback) {
-  lookback = lookback || 24;
+// Generic RANGE-BREAKOUT BoS: the most recent COMPLETED candle (bar length `intervalMs`) CLOSES above the
+// highest HIGH of the previous `lookback` candles ('up'), or below the lowest LOW of them ('down'); else
+// null. Pure + directional; informational only — it NEVER gates membership, triggering or ranking.
+function rangeBosLast(candles, cutoffMs, lookback, intervalMs) {
   const cs = (candles || []).map((c) => ({ openMs: (c.openMs != null ? c.openMs : Date.parse(c.time)), high: +c.high, low: +c.low, close: +c.close }))
-    .filter((x) => isFinite(x.openMs) && isFinite(x.close) && isFinite(x.high) && isFinite(x.low) && (x.openMs + M15_MS) <= cutoffMs)
+    .filter((x) => isFinite(x.openMs) && isFinite(x.close) && isFinite(x.high) && isFinite(x.low) && (x.openMs + intervalMs) <= cutoffMs)
     .sort((a, b) => a.openMs - b.openMs);
   if (cs.length < lookback + 1) return null;
   const last = cs[cs.length - 1];
@@ -152,6 +151,10 @@ function m15BosLast24(candles, cutoffMs, lookback) {
   if (last.close > hi) return 'up';
   if (last.close < lo) return 'down';
   return null;
+}
+// INFORMATIONAL 15-minute BoS = a 24-candle M15 range breakout (badge only).
+function m15BosLast24(candles, cutoffMs, lookback) {
+  return rangeBosLast(candles, cutoffMs, lookback || 24, M15_MS);
 }
 
 // Break-of-structure on a currency index using the SAME H1 prior-2 rule the pairs and the email alert
@@ -845,9 +848,11 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
+      const H1_BOS_LOOKBACK = Number(process.env.NFX_PERF_H1BOS_BARS) || 6;
       const H4_STRUCT_N = Number(process.env.NFX_PERF_H4STRUCT_N) || 5;
       const list = rows.map((r) => {
         const m15d = m15BosLast24(cd.byPair[r.pair], cd.cutoffMs, M15_BOS_LOOKBACK);
+        const h1d = rangeBosLast(cd.h1ByPair[r.pair], cd.cutoffMs, H1_BOS_LOOKBACK, H1_MS);
         const h4done = (cd.h4ByPair[r.pair] || []).filter((b) => (b.openMs + H4_MS) <= cd.cutoffMs);
         const h4s = h4StructureScore(h4done, r.leanUp, { n: H4_STRUCT_N });
         return ({
@@ -869,6 +874,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         entryStep: entrySteps[r.pair] || null,
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
         m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
+        h1Bos: h1d, h1BosAligned: (h1d != null && h1d === r.dir),
         h4Struct: h4s ? h4s.score : null, h4StructAligned: h4s ? h4s.aligned : null,
         h4StructCandles: h4s ? h4s.candles : 0, h4StructPer: h4s ? h4s.per : null,
       });
@@ -892,7 +898,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         rows: visible,
-        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'h4Structure', rankFactors: ['h4Structure', 'netBricks'], h4StructCandles: H4_STRUCT_N, renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK, trackedCount, hiddenAdverse },
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'h4Structure', rankFactors: ['h4Structure', 'netBricks'], h4StructCandles: H4_STRUCT_N, renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK, h1BosBars: H1_BOS_LOOKBACK, trackedCount, hiddenAdverse },
         coverage: coverageForIndex(cd.built),
         disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). Pairs whose pips SINCE THE TRIGGER are negative are HIDDEN from the list and the email (still tracked — they reappear if they turn positive; a pair only drops off for good when its lean flips). RANKED by H4 CANDLE STRUCTURE — the last 5 completed 4-hour candles scored for how strongly their STRUCTURE agrees with the trade direction: body size and colour/direction (a candle closing in the trade way with a large body scores high), plus wicks (a wick rejecting the counter-trend side is supportive, a wick fading the trade side counts against). Newer candles and bigger candles weigh more; the score runs −1 (five candles firmly against) to +1 (five decisive candles firmly in the trade direction). NET RENKO BRICKS over the last 48 hours breaks ties — a noise-filtered measure of directional progress. Each pair\'s own midpoint closes over the trailing 48h are turned into a Renko brick series whose STEP (brick size) is calibrated to that pair\'s OWN recent movement (3× its mean per-bar % move in the window), so one brick is a comparable "real move" for EVERY pair regardless of its natural volatility. Net bricks = in-trend bricks − counter-trend bricks (signed by the trade direction) — noise-filtered directional progress, used here to BREAK TIES on equal H4 structure. The Move column shows the full favourable move since the trigger. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (favourable over the window, not decelerating) · Slowing (favourable, decelerating) · Against (moving against the trade). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
       });
@@ -1128,3 +1134,4 @@ module.exports.maxDuration = 120;
 module.exports.computeCompareData = computeCompareData;
 module.exports.computePerformanceData = computePerformanceData;
 module.exports.m15BosLast24 = m15BosLast24;
+module.exports.rangeBosLast = rangeBosLast;

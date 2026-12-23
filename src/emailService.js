@@ -1650,6 +1650,14 @@ function perfTopEmail(data) {
     const a = r.leanUp ? '▲' : '▼';
     return `<span style="display:inline-block;white-space:nowrap;color:${c};border:1px dotted #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">15M BoS ${a}</span>`;
   };
+  // INFORMATIONAL H1 BoS (range break, last 6 H1 candles) — shown ONLY when aligned with the trade
+  // direction. Badge only, NEVER a gate. Dashed/muted so it reads as a note.
+  const h1Badge = (r) => {
+    if (!r.h1Bos || !r.h1BosAligned) return '';
+    const c = r.leanUp ? '#22c55e' : '#ef4444';
+    const a = r.leanUp ? '▲' : '▼';
+    return `<span style="display:inline-block;white-space:nowrap;color:${c};border:1px dashed #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">H1 BoS ${a}</span>`;
+  };
   // Per-pair momentum status — mirrors the page (⚡ Strong · ↘ Slowing · ✕ Against · • Positive).
   const statusPill = (s) => {
     const map = {
@@ -1689,7 +1697,7 @@ function perfTopEmail(data) {
       </div>
       <div style="font-size:12px;color:#94a3b8;margin-top:3px">${r.strong || ''} buy ▸ ${r.weak || ''} sell${elapsed ? ` <span style="color:#475569">·</span> <span style="color:#cbd5e1">${elapsed} elapsed</span>` : ''}</div>
       <div style="margin-top:7px;line-height:2.1">
-        <span style="color:#e2e8f0;font-size:12px;font-weight:700">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${m15Badge(r)}
+        <span style="color:#e2e8f0;font-size:12px;font-weight:700">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${h1Badge(r)}${m15Badge(r)}
       </div>
       ${pipsLine}
     </div>`;

@@ -48,20 +48,35 @@ test('strong gate: top-3 CHANGE with NO strong pair in top 3 → suppressed (no 
   assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
 });
 
-test('H4 gate: top-3 CHANGE with a Strong pair but NO H4 BoS in top 3 → suppressed', async () => {
+test('BoS gate: top-3 CHANGE with a Strong pair but NO H4/H1 BoS in top 3 → suppressed', async () => {
   sentCount = 0;
   FAKE = board([
-    mkRow('EUR_AUD', 'strong', { h4NowAligned: false }),
-    mkRow('EUR_NZD', 'slowing', { h4NowAligned: false }),
-    mkRow('GBP_USD', 'slowing', { h4NowAligned: false }),
+    mkRow('EUR_AUD', 'strong', { h4NowAligned: false, h1BosAligned: false }),
+    mkRow('EUR_NZD', 'slowing', { h4NowAligned: false, h1BosAligned: false }),
+    mkRow('GBP_USD', 'slowing', { h4NowAligned: false, h1BosAligned: false }),
   ]);
   const sb = makeSb({ top_pairs: ['AAA', 'BBB', 'CCC'], snapshot: [] });
   const out = await runPerfTopAlerts(sb, { source: 'test' });
   assert.strictEqual(out.changed, true);
   assert.strictEqual(out.sent, false);
-  assert.match(out.reason, /no H4 BoS/);
+  assert.match(out.reason, /no H4\/H1 BoS/);
   assert.strictEqual(sentCount, 0);
   assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
+});
+
+test('BoS gate: top-3 CHANGE with a Strong pair + only an H1 BoS (no H4 BoS) → sends', async () => {
+  sentCount = 0;
+  FAKE = board([
+    mkRow('EUR_AUD', 'strong', { h4NowAligned: false, h1Bos: 'down', h1BosAligned: true }),
+    mkRow('EUR_NZD', 'slowing', { h4NowAligned: false, h1BosAligned: false }),
+    mkRow('GBP_USD', 'slowing', { h4NowAligned: false, h1BosAligned: false }),
+  ]);
+  const sb = makeSb({ top_pairs: ['AAA', 'BBB', 'CCC'], snapshot: [] });
+  const out = await runPerfTopAlerts(sb, { source: 'test' });
+  assert.strictEqual(out.changed, true);
+  assert.strictEqual(out.sent, true, 'H1 BoS satisfies the structure gate');
+  assert.strictEqual(sentCount, 1);
+  assert.strictEqual(sb._captured.upserts.length, 1, 'state persisted after send');
 });
 
 test('strong gate: top-3 CHANGE WITH a strong pair in top 3 → sends', async () => {

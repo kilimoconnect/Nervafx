@@ -10,9 +10,9 @@
  *       that peak is higher than the max last emailed for the same trigger (de-duped so it fires once
  *       per new high, not every tick the pair sits at the peak).
  * GATES: either event emails ONLY when the current top-3 BOTH (a) has at least one pair with status
- * 'strong' (favourable and not decelerating) AND (b) has at least one pair with an H4 BoS in the trade
- * direction right now. If either fails, NO email is sent for either event, and state is not persisted —
- * so the event still alerts once the top-3 qualifies.
+ * 'strong' (favourable and not decelerating) AND (b) has at least one pair with a structure break in the
+ * trade direction right now — an H4 BoS OR an H1 BoS (6-candle range break). If either fails, NO email is
+ * sent for either event, and state is not persisted — so the event still alerts once the top-3 qualifies.
  * The email body lists every tracked pair with its H4-BoS (blue) and last-closed-candle-in-trend
  * (amber) status, exactly as the page shows at that moment, with the new top-3 marked.
  *
@@ -113,13 +113,14 @@ async function runPerfTopAlerts(sb, opts = {}) {
     }
 
     // GATES — send ONLY if the current top-3 BOTH (a) has at least one pair with status 'strong' (moving
-    // favourably and not decelerating) AND (b) has at least one pair with an H4 BoS in the trade direction
-    // right now. If either fails, suppress BOTH the top-3-change and the new-max email. State is NOT
-    // persisted while suppressed, so the event still alerts once the top-3 qualifies. force bypasses both.
+    // favourably and not decelerating) AND (b) has at least one pair with a structure break in the trade
+    // direction right now — an H4 BoS OR an H1 BoS (6-candle range break). If either gate fails, suppress
+    // BOTH the top-3-change and the new-max email. State is NOT persisted while suppressed, so the event
+    // still alerts once the top-3 qualifies. force bypasses both gates.
     const topStrong = topRows.some((r) => r && r.status === 'strong');
-    const topH4 = topRows.some((r) => r && r.h4NowAligned === true);
-    if ((!topStrong || !topH4) && !opts.force) {
-      const why = !topStrong ? 'no Strong pair in top 3' : 'no H4 BoS in top 3';
+    const topBos = topRows.some((r) => r && (r.h4NowAligned === true || r.h1BosAligned === true));
+    if ((!topStrong || !topBos) && !opts.force) {
+      const why = !topStrong ? 'no Strong pair in top 3' : 'no H4/H1 BoS in top 3';
       return finish({ ok: true, asOfUtc, top, prev, changed, newMax, sent: false, reason: 'suppressed: ' + why });
     }
 

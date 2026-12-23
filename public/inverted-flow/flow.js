@@ -534,6 +534,7 @@
     var RW=(d.meta&&d.meta.renkoWindowHours)||48;  // Renko ranking window (hours)
     var RM=(d.meta&&d.meta.renkoStepMult)||3;      // Renko step multiple
     var MB=(d.meta&&d.meta.m15BosBars)||24;        // 15M BoS lookback (candles) — informational badge only
+    var HB=(d.meta&&d.meta.h1BosBars)||6;          // H1 BoS lookback (candles) — informational badge only
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Pair Performance · tracked alert setups</h3>'
       +'<div class="cmpMeta">each pair that qualified for the alert, from its <b>first trigger</b> until the <b>direction flips</b> · move = the pair’s own price in the trade direction since the trigger · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
@@ -574,6 +575,9 @@
       // INFORMATIONAL 15-minute BoS = the latest completed M15 candle closed beyond the prior MB-candle
       // high/low — shown ONLY when it agrees with the trade direction. Badge only, NOT a gate.
       var m15b=(r.m15Bos && r.m15BosAligned)?(' <span class="m15tag '+(r.leanUp?'up':'dn')+'" title="Information only — NOT a gate. The latest completed 15-minute candle closed '+(r.leanUp?'above the HIGH':'below the LOW')+' of the previous '+MB+' M15 candles (in the trade direction).">15M BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
+      // INFORMATIONAL H1 BoS = the latest completed H1 candle closed beyond the prior HB-candle high/low —
+      // shown ONLY when it agrees with the trade direction. Badge only, NOT a gate.
+      var h1b=(r.h1Bos && r.h1BosAligned)?(' <span class="h1tag '+(r.leanUp?'up':'dn')+'" title="Information only — NOT a gate. The latest completed 1-hour candle closed '+(r.leanUp?'above the HIGH':'below the LOW')+' of the previous '+HB+' H1 candles (in the trade direction).">H1 BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
       var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
@@ -605,7 +609,7 @@
       var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
       var barCol=(h4s==null||h4s<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+disp+ls+h4b+ctag+m15b+'</td>'
+        +'<td class="pair">'+disp+ls+h4b+ctag+h1b+m15b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
