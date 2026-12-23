@@ -540,7 +540,8 @@
     host.appendChild(head);
     var wrap=document.createElement('div'); wrap.className='pairrank';
     if(!rows.length){ wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.</div>'; host.appendChild(wrap); return; }
-    var maxQ=0, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.netBricks!=null?r.netBricks:0); if(a>maxQ)maxQ=a; if(r.h4NowAligned)nH4++; }); if(maxQ<=0)maxQ=1;
+    var maxQ=0, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.h4Struct!=null?r.h4Struct:0); if(a>maxQ)maxQ=a; if(r.h4NowAligned)nH4++; }); if(maxQ<=0)maxQ=1;
+    var H4N=(d.meta&&d.meta.h4StructCandles)||5;
     // status → badge label + css class (strong/slowing/negative/positive)
     function statusBadge(s){
       if(s==='strong')   return '<span class="pstat strong" title="Profitable and not decelerating">⚡ Strong</span>';
@@ -548,17 +549,18 @@
       if(s==='negative') return '<span class="pstat negative" title="Price is moving against the trade direction">✕ Against</span>';
       return '<span class="pstat positive" title="Profitable; acceleration not available from the loaded history">• Positive</span>';
     }
-    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by NET RENKO BRICKS over the last '+RW+'h (per-pair-calibrated step)</span></h3>';
+    var h='<h3>Tracked pairs <span class="mut" style="font-weight:400">'+rows.length+' active · '+nH4+' with an H4 BoS now (highlighted) · ranked by H4 CANDLE STRUCTURE over the last '+H4N+' 4-hour candles (net Renko bricks breaks ties)</span></h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th>'
       +'<th title="Buy currency (green)">Buy&nbsp;▲</th><th title="Sell currency (red)">Sell&nbsp;▼</th>'
       +'<th title="When the pair first met the full alert gate in the current direction (EAT), and weekend-excluded elapsed time since">Triggered · elapsed</th>'
       +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent) — green favourable, red adverse">Move&nbsp;%</th>'
       +'<th class="num" title="Favourable PIPS moved SINCE THE TRIGGER (the full trade so far), signed by the trade direction — green favourable, red adverse">Pips</th>'
       +'<th class="num" title="MAX favourable pips reached since the trigger (the peak of the move). ⤒ = currently at a NEW maximum; ↓ −N = pulled back N pips from the peak (pips decreasing).">Max</th>'
+      +'<th class="num" title="PRIMARY RANK — H4 candle-structure score over the last '+H4N+' completed 4-hour candles (−1…+1). Rewards candles that CLOSE in the trade direction with large bodies and wicks that reject the counter-trend side; penalises opposite candles. Newer and bigger candles weigh more. The dots show each candle (oldest→newest): filled = closed in the trade direction, hollow = against.">H4 Struct</th>'
       +'<th class="num" title="Renko brick size for this pair = '+RM+'× its mean per-bar % move over the last '+RW+'h. Calibrated per pair so one brick is a comparable real move for every pair.">Step</th>'
       +'<th class="num" title="Renko bricks over the last '+RW+'h: in-trend (with the trade) vs counter-trend (against). Each brick is one Step-sized move; counter-bricks mark pullbacks.">Bricks&nbsp;(in/vs)</th>'
-      +'<th class="num" title="PRIMARY RANK — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress: the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first.">Net</th>'
-      +'<th class="num" title="Current in-trend run = consecutive in-trend bricks right now (0 if the latest brick is a counter-brick, i.e. the pair is pulling back this moment). Tie-breaker for equal Net.">Run</th>'
+      +'<th class="num" title="TIE-BREAKER — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress; breaks ties on equal H4 structure.">Net</th>'
+      +'<th class="num" title="Current in-trend run = consecutive in-trend bricks right now (0 if the latest brick is a counter-brick, i.e. the pair is pulling back this moment).">Run</th>'
       +'<th title="Strong = moving favourably over the recent window and not decelerating · Slowing = favourable but decelerating · Against = moving against the trade">Status</th>'
       +'<th class="num" title="Signed relative-strength gap since the setup began (log basis points)">Gap</th>'
       +'<th style="width:14%" title="Net-brick magnitude">&nbsp;</th></tr></thead><tbody>';
@@ -590,8 +592,18 @@
       var nbCol=(r.netBricks==null)?'var(--muted)':(r.netBricks>=0?'var(--up)':'var(--dn)');
       var nb=(r.netBricks==null)?'<span title="no Renko score">—</span>':((r.netBricks>=0?'+':'−')+Math.abs(r.netBricks));
       var run=(r.curRun==null||r.curRun===0)?'<span class="mut" title="latest brick is a counter-brick — pulling back right now">0</span>':(''+r.curRun);
-      var barw=Math.max(3,Math.round(Math.abs(r.netBricks||0)/maxQ*100));
-      var barCol=(r.netBricks==null||r.netBricks<0)?'var(--dn)':'var(--up)';
+      // H4 STRUCTURE (primary rank) — score + a per-candle dot glyph (oldest→newest; filled = closed in-trend)
+      var h4s=(r.h4Struct==null)?null:Number(r.h4Struct);
+      var h4Txt,h4Col,h4Glyph='';
+      if(h4s==null){ h4Txt='—'; h4Col='var(--muted)'; }
+      else{
+        h4Txt=(h4s>=0?'+':'')+h4s.toFixed(2);
+        h4Col=h4s>=0?'var(--up)':'var(--dn)';
+        h4Glyph=(r.h4StructPer||[]).map(function(cdl){ return '<span style="color:'+(cdl.aligned?'var(--up)':'var(--dn)')+'">'+(cdl.aligned?'●':'○')+'</span>'; }).join('');
+      }
+      var h4Tip=(h4s==null)?'not enough H4 candles':('structure score '+h4Txt+' · '+(r.h4StructAligned||0)+'/'+(r.h4StructCandles||0)+' of the last candles closed in the trade direction');
+      var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
+      var barCol=(h4s==null||h4s<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'
         +'<td class="pair">'+disp+ls+h4b+ctag+m15b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
@@ -599,6 +611,7 @@
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
         +'<td class="num" style="color:'+col+'" title="favourable pips since trigger">'+pipsTxt+'</td>'
         +'<td class="num" style="color:'+maxCol+'" title="'+maxTip+'">'+maxTxt+'</td>'
+        +'<td class="num" style="color:'+h4Col+';font-weight:800" title="'+h4Tip+'">'+h4Txt+' <span style="font-size:10px;letter-spacing:1px">'+h4Glyph+'</span></td>'
         +'<td class="num mut">'+step+'</td>'
         +'<td class="num">'+bricks+'</td>'
         +'<td class="num" style="color:'+nbCol+';font-weight:800">'+nb+'</td>'
@@ -608,7 +621,7 @@
         +'<td><span class="bar" style="width:'+barw+'%;background:'+barCol+'"></span></td></tr>';
     });
     h+='</tbody></table>';
-    h+='<div class="sub" style="margin-top:6px">Ranked by <b>Net Renko bricks</b> over the last <b>'+RW+'h</b>. Each pair’s own closes are turned into a <b>Renko</b> brick series whose <b>Step</b> (brick size) is calibrated to that pair’s own recent movement (<b>'+RM+'× its mean per-bar % move</b> in the window) — so one brick is a comparable <b>real move for every pair</b>, regardless of its natural volatility. <b>Net</b> = in-trend bricks − counter-trend bricks: noise-filtered directional progress, so the pair that has stepped furthest in its trend direction (net of pullbacks) leads. <b>Bricks (in/vs)</b> shows the raw in- and counter-trend counts; <b>Run</b> is the current in-trend streak (0 = the latest brick is a counter-brick, i.e. pulling back now) and breaks ties on equal Net. <b>Move %</b> is the full trade since the trigger. A high Net is <b>not</b> a buy signal — a pair that has stepped far can already be overextended. UNVALIDATED research.</div>';
+    h+='<div class="sub" style="margin-top:6px">Ranked by <b>H4 candle structure</b> over the last <b>'+H4N+' completed 4-hour candles</b>. Each candle is scored for how strongly it agrees with the trade: a large <b>body</b> that CLOSES in the trade direction scores high (its colour/direction sets the sign), and <b>wicks</b> that reject the counter-trend side add to it while wicks fading the trade side subtract. <b>Newer</b> and <b>bigger</b> candles weigh more; the score runs <b>−1</b> (five candles firmly against) to <b>+1</b> (five decisive candles firmly in the trade direction). The dots show each candle oldest→newest — <b>●</b> closed in-trend, <b>○</b> against. <b>Net Renko bricks</b> over the last '+RW+'h breaks ties. <b>Move %</b> is the full trade since the trigger. A high score is <b>not</b> a buy signal — a pair can be structurally strong yet already overextended. UNVALIDATED research.</div>';
     wrap.innerHTML=h; host.appendChild(wrap);
     wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }

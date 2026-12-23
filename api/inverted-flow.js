@@ -32,6 +32,7 @@ const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAUL
 const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
 const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, GAP_FLOOR_BPS } = require('../research/flow/ranking');
 const { trackPerformance, currentLeanEpisode } = require('../research/flow/performance');
+const { h4StructureScore } = require('../research/flow/h4structure');
 const { runBlocks } = require('../research/flow/blocks');
 const { runSegmented } = require('../research/flow/flowIndex');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
@@ -844,8 +845,11 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
+      const H4_STRUCT_N = Number(process.env.NFX_PERF_H4STRUCT_N) || 5;
       const list = rows.map((r) => {
         const m15d = m15BosLast24(cd.byPair[r.pair], cd.cutoffMs, M15_BOS_LOOKBACK);
+        const h4done = (cd.h4ByPair[r.pair] || []).filter((b) => (b.openMs + H4_MS) <= cd.cutoffMs);
+        const h4s = h4StructureScore(h4done, r.leanUp, { n: H4_STRUCT_N });
         return ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
@@ -865,15 +869,26 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         entryStep: entrySteps[r.pair] || null,
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
         m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
+        h4Struct: h4s ? h4s.score : null, h4StructAligned: h4s ? h4s.aligned : null,
+        h4StructCandles: h4s ? h4s.candles : 0, h4StructPer: h4s ? h4s.per : null,
       });
+      });
+      // PRIMARY RANK = H4 candle-structure score (desc); net Renko bricks breaks ties; nulls sort last.
+      list.sort((a, b) => {
+        const sa = a.h4Struct, sb = b.h4Struct;
+        if (sa == null && sb == null) return (b.netBricks || 0) - (a.netBricks || 0);
+        if (sa == null) return 1;
+        if (sb == null) return -1;
+        if (sb !== sa) return sb - sa;
+        return (b.netBricks || 0) - (a.netBricks || 0);
       });
       return ({
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         rows: list,
-        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'netBricks', rankFactors: ['netBricks', 'curRun'], renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK },
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'h4Structure', rankFactors: ['h4Structure', 'netBricks'], h4StructCandles: H4_STRUCT_N, renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK },
         coverage: coverageForIndex(cd.built),
-        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). RANKED by NET RENKO BRICKS over the last 48 hours — a noise-filtered measure of directional progress. Each pair\'s own midpoint closes over the trailing 48h are turned into a Renko brick series whose STEP (brick size) is calibrated to that pair\'s OWN recent movement (3× its mean per-bar % move in the window), so one brick is a comparable "real move" for EVERY pair regardless of its natural volatility. Net bricks = in-trend bricks − counter-trend bricks (signed by the trade direction): the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first. Ties are broken by the current in-trend run (consecutive in-trend bricks right now; 0 if the latest brick is a counter-brick, i.e. the pair is pulling back this moment). The Move column shows the full favourable move since the trigger. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (favourable over the window, not decelerating) · Slowing (favourable, decelerating) · Against (moving against the trade). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
+        disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). RANKED by H4 CANDLE STRUCTURE — the last 5 completed 4-hour candles scored for how strongly their STRUCTURE agrees with the trade direction: body size and colour/direction (a candle closing in the trade way with a large body scores high), plus wicks (a wick rejecting the counter-trend side is supportive, a wick fading the trade side counts against). Newer candles and bigger candles weigh more; the score runs −1 (five candles firmly against) to +1 (five decisive candles firmly in the trade direction). NET RENKO BRICKS over the last 48 hours breaks ties — a noise-filtered measure of directional progress. Each pair\'s own midpoint closes over the trailing 48h are turned into a Renko brick series whose STEP (brick size) is calibrated to that pair\'s OWN recent movement (3× its mean per-bar % move in the window), so one brick is a comparable "real move" for EVERY pair regardless of its natural volatility. Net bricks = in-trend bricks − counter-trend bricks (signed by the trade direction): the pair that has stepped furthest in its trend direction, net of pullbacks, ranks first. Ties are broken by the current in-trend run (consecutive in-trend bricks right now; 0 if the latest brick is a counter-brick, i.e. the pair is pulling back this moment). The Move column shows the full favourable move since the trigger. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (favourable over the window, not decelerating) · Slowing (favourable, decelerating) · Against (moving against the trade). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
       });
 }
 
