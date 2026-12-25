@@ -32,10 +32,12 @@ const INSTRUMENTS = [
   'CAD_JPY','CAD_CHF','CHF_JPY',
 ];
 
-// Fetch order: M5 → M15 → H1. M5 added so the currency-strength-m5-ema
+// Fetch order: M5 → M15 → H1 → H4. M5 added so the currency-strength-m5-ema
 // engines have a live series; the pipeline's DE computation still only
-// depends on M15 + H1 so the added timeframe is passive downstream.
-const TIMEFRAMES    = ['M5', 'M15', 'H1'];
+// depends on M15 + H1 so the added timeframes are passive downstream. H4 added
+// so the Pair Performance H4 BoS / structure read REAL OANDA H4 candles
+// (NY-5pm-close aligned) instead of aggregating them from H1.
+const TIMEFRAMES    = ['M5', 'M15', 'H1', 'H4'];
 const BATCH_SIZE    = 500;   // DB upsert batch
 const PARALLEL      = 7;     // instruments fetched in parallel per batch
 const RATE_MS       = 150;   // delay between OANDA calls within a parallel batch

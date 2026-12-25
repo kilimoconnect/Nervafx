@@ -1,0 +1,26 @@
+name: Backfill H4 candles
+
+# Runs the one-off H4 backfill (scripts/backfill-h4.js) on a clean runner using the repo secrets.
+# Fetches REAL OANDA H4 candles (5pm-NY-close aligned) for all 28 pairs from 2025-05-19 → now.
+# Manual dispatch only; idempotent (ON CONFLICT DO NOTHING), so safe to re-run to top up a gap.
+on:
+  workflow_dispatch:
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Run H4 backfill
+        env:
+          OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
+          OANDA_BASE_URL: ${{ secrets.OANDA_BASE_URL }}
+          OANDA_ACCOUNT_ID: ${{ secrets.OANDA_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: node scripts/backfill-h4.js

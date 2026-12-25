@@ -39,5 +39,8 @@ async function loadParallel(sb, pairs, timeframe, opts = {}, concurrency = 8) {
 const loadM5Parallel = (sb, pairs, opts, concurrency) => loadParallel(sb, pairs, 'M5', opts, concurrency);
 const loadM15Parallel = (sb, pairs, opts, concurrency) => loadParallel(sb, pairs, 'M15', opts, concurrency);
 const loadH1Parallel = (sb, pairs, opts, concurrency) => loadParallel(sb, pairs, 'H1', opts, concurrency);
+// Real H4 candles from OANDA (timeframe='H4', NY-5pm-close aligned). Falls back to H1→H4 aggregation
+// in the reader when a pair has no stored H4 yet (before/during backfill).
+const loadH4Parallel = (sb, pairs, opts, concurrency) => loadParallel(sb, pairs, 'H4', opts, concurrency);
 
-module.exports = { loadTf, loadParallel, loadM5Parallel, loadM15Parallel, loadH1Parallel, M15_MS };
+module.exports = { loadTf, loadParallel, loadM5Parallel, loadM15Parallel, loadH1Parallel, loadH4Parallel, M15_MS };

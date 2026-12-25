@@ -76,6 +76,19 @@ test('h4BosFullContig: fewer than 3 full candles → null', () => {
   assert.strictEqual(inv.h4BosFullContig([bar(t, 110, 100, 105), bar(t + H4, 108, 101, 104)]), null);
 });
 
+test('h4BosFullContig: REAL OANDA H4 candles (no count field) are treated as full', () => {
+  const t = Date.parse('2026-12-15T00:00:00Z');
+  // No `count` on these bars — as loaded from the store for real OANDA H4. They must count as full candles.
+  const bars = [
+    { openMs: t, high: 110, low: 100, close: 105 },
+    { openMs: t + H4, high: 108, low: 101, close: 104 },
+    { openMs: t + 2 * H4, high: 106, low: 99, close: 98 }, // closes below min(100,101) → DOWN
+  ];
+  assert.strictEqual(inv.h4BosFullContig(bars), 'down');
+  // ...and the per-bar walk marks it too
+  assert.deepStrictEqual(inv.h4BreaksFullContig(bars), [null, null, 'down']);
+});
+
 test('bosTierOf: H4-anchored tiers (best / good / medium / none)', () => {
   // best = all three aligned
   assert.strictEqual(inv.bosTierOf(true, true, true), 'best');

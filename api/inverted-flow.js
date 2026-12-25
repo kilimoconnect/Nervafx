@@ -24,7 +24,7 @@
  */
 
 const { getClient, cors } = require('./_db');
-const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel } = require('../research/comparison/dbload');
+const { loadTf, loadM5Parallel, loadM15Parallel, loadH1Parallel, loadH4Parallel } = require('../research/comparison/dbload');
 const { buildIndices } = require('../research/comparison/index-build');
 const { dayStart, monthStart, EAT_OFFSET_MS } = require('../research/comparison/periods');
 const { M5_MS, M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/comparison/config');
@@ -104,17 +104,19 @@ function aggregateH4(candles) {
   return Array.from(buckets.values()).sort((a, b) => a.openMs - b.openMs);
 }
 
-// A complete H4 bar aggregates 4 H1 candles. The ~2-hour Friday-close and Sunday-reopen fragments around
-// the weekend (and any mid-week data gap) produce PARTIAL buckets that are not real H4 candles — they must
-// not seed a Break of Structure.
+// A complete H4 bar is either a REAL OANDA H4 candle (loaded from the store — no `count` field, already a
+// finished 4-hour candle) or an H1→H4 aggregate of 4 H1 candles. Aggregated PARTIAL buckets (the ~2-hour
+// Friday-close / Sunday-reopen fragments, or a mid-week data gap) have count < 4 and are NOT real H4
+// candles — they must not seed a Break of Structure. Real OANDA candles (count == null) are always full.
 const H4_FULL_H1 = 4;
+const isFullH4 = (b) => b && (b.count == null || b.count >= H4_FULL_H1);
 // H4 BoS on FULL, CONTIGUOUS candles only (current value). The latest completed full H4 candle must close
 // beyond the range of the 2 full H4 candles IMMEDIATELY before it, with all three consecutive (openMs
 // exactly H4_MS apart). So a break never forms against a weekend fragment nor across the weekend gap — it
 // waits until there are 2+ fresh full H4 candles after the Sunday reopen, matching what a real chart shows.
 // Returns 'up' | 'down' | null.
 function h4BosFullContig(bars) {
-  const full = (bars || []).filter((b) => (b.count || 0) >= H4_FULL_H1).slice().sort((a, b) => a.openMs - b.openMs);
+  const full = (bars || []).filter(isFullH4).slice().sort((a, b) => a.openMs - b.openMs);
   const n = full.length;
   if (n < 3) return null;
   const c = full[n - 1], p1 = full[n - 2], p2 = full[n - 3];
@@ -167,7 +169,7 @@ function bosBarsForPair(h1, h4, timelineMs) {
   const brkH1 = prior2Breaks(s1);
   // H4: only FULL, CONTIGUOUS candles count — drop the weekend fragments and never break across the
   // weekend gap (walked forward by completion time over the full bars only).
-  const s4 = (h4 || []).filter((b) => (b.count || 0) >= H4_FULL_H1).slice().sort((a, b) => a.openMs - b.openMs);
+  const s4 = (h4 || []).filter(isFullH4).slice().sort((a, b) => a.openMs - b.openMs);
   const brkH4 = h4BreaksFullContig(s4);
   let hp = -1, fp = -1;
   for (let i = 0; i < N; i++) {
@@ -612,7 +614,11 @@ async function computeCompareData(sb, q, asOfMs) {
   // bar in the display window, not only recent ones. The current-value BoS still reads the latest
   // completed candles, unchanged by the extra history.
   const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * H1_MS), toIso: iso(cutoffMs) }, 8);
-  const h4by = {}; PAIRS.forEach((p) => { h4by[p] = aggregateH4(h1by[p]); });
+  // H4: prefer REAL OANDA H4 candles (timeframe='H4', aligned to the 5pm NY close — what OANDA charts show).
+  // Fall back to aggregating H4 from H1 per pair when none are stored yet (before/during backfill). Real H4
+  // bars carry no `count` (they are already complete 4-hour candles) and are treated as full by the BoS.
+  const h4stored = await loadH4Parallel(sb, PAIRS, { fromIso: iso(fromMs - 3 * H4_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({}));
+  const h4by = {}; PAIRS.forEach((p) => { h4by[p] = (h4stored[p] && h4stored[p].length >= 3) ? h4stored[p] : aggregateH4(h1by[p]); });
   const structures = {}, bos = {};
   // Use only candles that have COMPLETED at/before the cutoff: a candle's stored time is its OPEN, so
   // the latest usable one opens at cutoff − interval (e.g. at 17:00 the H1 is 16:00→17:00 and the M15
