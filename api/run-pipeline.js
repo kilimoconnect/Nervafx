@@ -319,12 +319,16 @@ module.exports = async function handler(req, res) {
     // so it's fast (~5-10s) when cron-backtest-sync already ran at :00.
     // H1: only sync if stale (>2h), since strength.js only needs the latest.
     const STALE_MS_H1  = 2 * 60 * 60 * 1000;  // 2 hours
+    const STALE_MS_H4  = 5 * 60 * 60 * 1000;  // 5 hours (a new H4 forms every 4h)
     const PARALLEL = 7;
-    const TFS = ['M15', 'H1'];
+    // H4 added so the Pair Performance H4 BoS / structure stay on REAL OANDA H4 candles even if
+    // cron-backtest-sync missed a tick. M15 always syncs; H1/H4 only when stale (they need only the latest).
+    const TFS = ['M15', 'H1', 'H4'];
 
     for (const tf of TFS) {
-      if (tf === 'H1') {
-        // H1: check staleness before syncing
+      if (tf === 'H1' || tf === 'H4') {
+        // H1/H4: check staleness before syncing (only the latest is needed downstream)
+        const staleMs = tf === 'H1' ? STALE_MS_H1 : STALE_MS_H4;
         const { data: newest } = await sb.from('backtest_candles')
           .select('time')
           .eq('timeframe', tf)
@@ -335,7 +339,7 @@ module.exports = async function handler(req, res) {
         const latestTime = newest?.[0]?.time ? new Date(newest[0].time).getTime() : 0;
         const age = Date.now() - latestTime;
 
-        if (age <= STALE_MS_H1) continue; // H1 fresh enough
+        if (age <= staleMs) continue; // fresh enough
       }
       console.log(`[PIPELINE] Syncing ${tf} candles...`);
 

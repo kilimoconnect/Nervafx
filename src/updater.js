@@ -96,9 +96,9 @@ async function syncCandles(timeframe) {
 async function hourlyUpdate() {
   console.log(`[UPDATE] ${new Date().toISOString()} - Starting hourly update...`);
 
-  // ── Phase 1: Sync candles (M15 + H1) from OANDA → backtest_candles ─────────
+  // ── Phase 1: Sync candles (M15 + H1 + M5 + H4) from OANDA → backtest_candles ─────────
   // M15 is needed for volume analysis, m15_spreads, energy direction, DE history
-  // H1 is needed for strength, smooth, spreads, signals
+  // H1 is needed for strength, smooth, spreads, signals; H4 for the Pair Performance H4 BoS / structure
   await step('sync_m15', async () => {
     const n = await syncCandles('M15');
     if (n > 0) console.log(`[UPDATE]   synced ${n} M15 candles`);
@@ -110,6 +110,11 @@ async function hourlyUpdate() {
   await step('sync_m5', async () => {
     const n = await syncCandles('M5');
     if (n > 0) console.log(`[UPDATE]   synced ${n} M5 candles`);
+  });
+  // H4: REAL OANDA H4 candles (5pm-NY-close aligned) for the Pair Performance H4 BoS / structure.
+  await step('sync_h4', async () => {
+    const n = await syncCandles('H4');
+    if (n > 0) console.log(`[UPDATE]   synced ${n} H4 candles`);
   });
 
   // ── Phase 1: Quality check + repair ────────────────────────────────────────
