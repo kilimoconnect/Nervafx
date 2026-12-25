@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { currentPairLeanEpisode } = require('../../research/flow/performance');
 const { pairDailyRangeFromBuilt, stepFromRange } = require('../../research/flow/calibration');
+const { runBlocks } = require('../../research/flow/blocks');
+const { dirSeries } = require('../../research/flow/ranking');
 
 // Hourly bars on a weekday (Mon 21 Dec 2026) so businessDurationMs == clock time (no weekend).
 const T0 = Date.parse('2026-12-21T00:00:00Z');
@@ -64,6 +66,40 @@ test('pairDailyRangeFromBuilt: per-pair relative-index daily range (base ÷ quot
   // And the step is derived from THAT range (range / cadence), never a constant.
   const step = stepFromRange(range, { targetBricksPerDay: 2.5, floorPp: 0.1, roundPp: 0.01, fallbackStep: 0.15 });
   assert.ok(Math.abs(step - 0.8) < 1e-6, 'step = 2.0/2.5 = 0.80 pp, got ' + step);
+});
+
+test('lean is baseline-invariant: inception-anchored rel gives the SAME current-episode start from any window start', () => {
+  // Simulate an immutable INCEPTION-anchored relative index (pp per bar). The pair-colour lean builds an
+  // anchor:0 Renko on this. Because the grid is absolute (units = value/step) and the values are immutable,
+  // the CURRENT episode start must be identical whether the exposed window begins early or late — which is
+  // exactly what the ppIncep fix guarantees (the rebased display pp would have shifted it). Regression for
+  // the USD/CHF trigger drift across replay cutoffs.
+  const H = 3600000, EAT = 3 * 3600000, step = 0.25;
+  // 240 hourly bars with a real episode boundary INSIDE both windows: up-leg, then a sustained DOWN leg,
+  // then a sustained UP leg from bar ~100. The current up-episode start (the up-reversal ~bar 100) is after
+  // both window starts and is pinned by the down bricks before it — so it must not move with the window.
+  const incep = [];
+  let v = 10.0; // inception pp well away from 0 (store values are large)
+  for (let i = 0; i < 240; i++) {
+    if (i < 50) v += 0.05;            // early up-leg (only the early window sees its start)
+    else if (i < 100) v -= 0.06;      // sustained DOWN leg (both windows see it → pins the next flip)
+    else v += 0.06;                    // sustained UP leg → the CURRENT episode
+    incep.push({ ms: T0 + i * H, value: +v.toFixed(4) });
+  }
+  const leanFrom = (startIdx) => {
+    const slice = incep.slice(startIdx);
+    const rb = runBlocks(slice, { anchor: 0, step, precision: 3, intervalMs: H });
+    const ms = slice.map((o) => o.ms);
+    const ld = dirSeries(ms.map((m) => ({ ms: m })), rb.events);
+    const ep = currentPairLeanEpisode(ld, ms, 24 * H, EAT);
+    return { lean: ep.lean, startMs: ep.startIdx >= 0 ? ms[ep.startIdx] : null };
+  };
+  const early = leanFrom(0);   // window starts at inception
+  const late = leanFrom(40);   // window starts 40 bars later (a slid baseline)
+  assert.strictEqual(early.lean, 'up');
+  assert.strictEqual(late.lean, 'up');
+  assert.ok(early.startMs > T0 + 40 * H, 'episode start is inside both windows (not pinned to an edge)');
+  assert.strictEqual(late.startMs, early.startMs, 'current-episode start must not move with the window start');
 });
 
 test('pairDailyRangeFromBuilt: missing currency or not-ok build returns null (→ fallback)', () => {

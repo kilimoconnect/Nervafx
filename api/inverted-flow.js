@@ -510,7 +510,11 @@ async function indexBundleFromStore(sb, cutoffMs, speedOpts) {
     const wObs = obs.slice(w0), wDir = dir.slice(w0), base0 = wObs[0].value;
     const formDir = wDir.slice();                          // forming follows the confirmed direction
     if (!baselineSet) { bundle.baselineMs = wObs[0].ms; baselineSet = true; }
-    bundle.series[c] = { ms: wObs.map((o) => o.ms), pp: wObs.map((o) => +(o.value - base0).toFixed(6)), dir: wDir, formDir };
+    // pp         = rebased to the window start (base0) → readable DISPLAY axis (sliding baseline).
+    // ppIncep    = the raw INCEPTION-anchored pp (immutable per ms). The pair-colour lean must build its
+    //              anchor:0 Renko on THIS so the episode start / trigger is identical for every as-of; the
+    //              rebased display pp slides with the window and would re-sequence the lean bricks.
+    bundle.series[c] = { ms: wObs.map((o) => o.ms), pp: wObs.map((o) => +(o.value - base0).toFixed(6)), ppIncep: wObs.map((o) => +(+o.value).toFixed(6)), dir: wDir, formDir };
 
     const step = r.step || stepFor(c, cutoffMs);
     const flow = { events: r.events, blocks: r.blocks, forming: r.forming, step, finalDir: r.finalDir };
@@ -834,9 +838,14 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         if (!A || !B || !A.pp || !B.pp || !A.ms) return;
         const step = pairLeanSteps[p];
         if (!(step > 0)) return;   // no calibrated step → leave undefined → currency-opposition fallback
-        const nrel = Math.min(A.pp.length, B.pp.length, A.ms.length);
+        // Build the lean Renko on INCEPTION-anchored pp (store path exposes ppIncep) so the anchor:0 bricks —
+        // and hence the episode start / trigger — are IDENTICAL for every as-of. The display pp is rebased to
+        // a SLIDING window start; using it shifted rel and re-sequenced the bricks, drifting the trigger when
+        // scrubbing the replay even a few hours. Live fallback (no ppIncep) uses pp (month-anchored, stable).
+        const Ap = A.ppIncep || A.pp, Bp = B.ppIncep || B.pp;
+        const nrel = Math.min(Ap.length, Bp.length, A.ms.length);
         const rel = [];
-        for (let i = 0; i < nrel; i++) { const v = A.pp[i] - B.pp[i]; if (isFinite(v)) rel.push({ ms: A.ms[i], value: v }); }
+        for (let i = 0; i < nrel; i++) { const v = Ap[i] - Bp[i]; if (isFinite(v)) rel.push({ ms: A.ms[i], value: v }); }
         if (rel.length < 2) return;
         const rb = runBlocks(rel, { anchor: 0, step, precision: 3, intervalMs: M15_MS });
         leanDirByPair[p] = (rb && rb.ok) ? dirSeries(pseudoTl, rb.events) : null;
