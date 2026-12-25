@@ -1669,12 +1669,28 @@ function perfTopEmail(data) {
     const m = map[s] || map.positive;
     return `<span style="display:inline-block;white-space:nowrap;color:${m[1]};background:${m[2]};border:1px solid ${m[3]};border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:8px">${m[0]}</span>`;
   };
+  // BoS confluence tier (H4-anchored): best = H4+H1+15M (gold, the best), good = H4 + one of (H1|15M)
+  // (green), medium = any other combo with ≥1 aligned BoS (blue). Row is tinted + left-barred to match.
+  const TIER = {
+    best:   { label: '🥇 BEST', text: '#f4d03f', bg: 'rgba(212,175,55,0.16)', bar: '#d4af37' },
+    good:   { label: 'GOOD',    text: '#4ade80', bg: 'rgba(34,197,94,0.12)',  bar: '#22c55e' },
+    medium: { label: 'MED',     text: '#60a5fa', bg: 'rgba(59,130,246,0.12)', bar: '#3b82f6' },
+  };
+  const tierOf = (r) => r.tier || (() => {
+    const h4 = !!r.h4NowAligned, h1 = !!r.h1BosAligned, m15 = !!r.m15BosAligned;
+    if (h4 && h1 && m15) return 'best';
+    if (h4 && (h1 || m15)) return 'good';
+    if (h4 || h1 || m15) return 'medium';
+    return null;
+  })();
+  const tierChip = (r) => { const t = TIER[tierOf(r)]; return t ? `<span style="display:inline-block;white-space:nowrap;color:${t.text};background:${t.bg};border:1px solid ${t.bar};border-radius:4px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:8px">${t.label}</span>` : ''; };
 
   const rowHtml = rows.map((r, i) => {
     const up = !!r.leanUp;
     const color = up ? '#22c55e' : '#ef4444';
-    const frame = r.h4NowAligned ? '#3b82f6' : (r.lastCloseInTrend === true ? '#f59e0b' : '#334155');
-    const bg = (i < 3) ? 'rgba(148,163,184,0.10)' : '#0f172a';
+    const tier = TIER[tierOf(r)];
+    const frame = tier ? tier.bar : (r.lastCloseInTrend === true ? '#f59e0b' : '#334155');
+    const bg = tier ? tier.bg : ((i < 3) ? 'rgba(148,163,184,0.10)' : '#0f172a');
     const net = (r.netBricks == null) ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks));
     const bricks = (r.renkoUp == null) ? '' : `<span style="color:#64748b;font-size:11px;margin-left:8px">${r.renkoUp}/${r.renkoDn} bricks</span>`;
     const d = deltaSinceLast(r);
@@ -1693,7 +1709,7 @@ function perfTopEmail(data) {
       <div style="font-size:15px;font-weight:800;color:${color};line-height:1.35">
         <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
         ${up ? '▲' : '▼'} ${disp(r.pair)}
-        <span style="color:#94a3b8;font-size:12px;font-weight:700">${up ? 'LONG' : 'SHORT'}</span>
+        <span style="color:#94a3b8;font-size:12px;font-weight:700">${up ? 'LONG' : 'SHORT'}</span>${tierChip(r)}
       </div>
       <div style="font-size:12px;color:#94a3b8;margin-top:3px">${r.strong || ''} buy ▸ ${r.weak || ''} sell${elapsed ? ` <span style="color:#475569">·</span> <span style="color:#cbd5e1">${elapsed} elapsed</span>` : ''}</div>
       <div style="margin-top:7px;line-height:2.1">

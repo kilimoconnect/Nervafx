@@ -76,6 +76,23 @@ test('h4BosFullContig: fewer than 3 full candles → null', () => {
   assert.strictEqual(inv.h4BosFullContig([bar(t, 110, 100, 105), bar(t + H4, 108, 101, 104)]), null);
 });
 
+test('bosTierOf: H4-anchored tiers (best / good / medium / none)', () => {
+  // best = all three aligned
+  assert.strictEqual(inv.bosTierOf(true, true, true), 'best');
+  // good = H4 + exactly one of H1/15M
+  assert.strictEqual(inv.bosTierOf(true, true, false), 'good');  // H4 + H1
+  assert.strictEqual(inv.bosTierOf(true, false, true), 'good');  // H4 + 15M
+  // medium = H4 only, or any combo without H4 that has ≥1 BoS
+  assert.strictEqual(inv.bosTierOf(true, false, false), 'medium');  // H4 only
+  assert.strictEqual(inv.bosTierOf(false, false, true), 'medium');  // 15M only
+  assert.strictEqual(inv.bosTierOf(false, true, false), 'medium');  // H1 only
+  assert.strictEqual(inv.bosTierOf(false, true, true), 'medium');   // H1 + 15M (no H4)
+  // none
+  assert.strictEqual(inv.bosTierOf(false, false, false), null);
+  // truthiness coercion (flags may be null/undefined)
+  assert.strictEqual(inv.bosTierOf(null, undefined, 0), null);
+});
+
 test('h4BreaksFullContig: per-bar array marks the breakout bar only', () => {
   const t = Date.parse('2026-12-15T00:00:00Z');
   const bars = [

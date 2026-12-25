@@ -578,7 +578,11 @@
       // INFORMATIONAL H1 BoS = the latest completed H1 candle closed beyond the prior HB-candle high/low —
       // shown ONLY when it agrees with the trade direction. Badge only, NOT a gate.
       var h1b=(r.h1Bos && r.h1BosAligned)?(' <span class="h1tag '+(r.leanUp?'up':'dn')+'" title="Information only — NOT a gate. The latest completed 1-hour candle closed '+(r.leanUp?'above the HIGH':'below the LOW')+' of the previous '+HB+' H1 candles (in the trade direction).">H1 BoS '+(r.leanUp?'▲':'▼')+'</span>'):'';
-      var rowCls=r.h4NowAligned?'h4row':(closeIn?'closerow':'');
+      // BoS confluence tier (H4-anchored): best = H4+H1+15M (gold, the best), good = H4 + one of (H1|15M)
+      // (green), medium = any other combo with ≥1 aligned BoS (blue). Row is tinted + left-barred to match.
+      var tier=r.tier||(function(){var a=!!r.h4NowAligned,b=!!(r.h1Bos&&r.h1BosAligned),c=!!(r.m15Bos&&r.m15BosAligned);return (a&&b&&c)?'best':(a&&(b||c))?'good':(a||b||c)?'medium':null;})();
+      var tchip=tier?(' <span class="tier t'+tier+'" title="BoS confluence — '+(tier==='best'?'H4 + H1 + 15M (all three): the best':tier==='good'?'H4 + one of H1/15M: good':'single or non-H4 break: medium')+'">'+(tier==='best'?'🥇 BEST':tier==='good'?'GOOD':'MED')+'</span>'):'';
+      var rowCls=tier?('tier'+tier):(closeIn?'closerow':'');
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
       var pipsTxt=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
@@ -609,7 +613,7 @@
       var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
       var barCol=(h4s==null||h4s<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'
-        +'<td class="pair">'+disp+ls+h4b+ctag+h1b+m15b+'</td>'
+        +'<td class="pair">'+disp+ls+tchip+h4b+ctag+h1b+m15b+'</td>'
         +'<td class="s">'+r.strong+' ▲</td><td class="w">'+r.weak+' ▼</td>'
         +'<td class="s" title="'+durAgo+' since trigger (weekends excluded)">'+trTs+' <span class="age">· '+durAgo+'</span></td>'
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'

@@ -172,6 +172,17 @@
   .ptbl tr.closerow td{background:color-mix(in srgb,#f0b90b 7%,transparent)}
   .ptbl tr.closerow td:first-child{box-shadow:inset 3px 0 0 color-mix(in srgb,#f0b90b 75%,transparent)}
   .ptbl .closetag{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px dashed rgba(240,185,11,.7);color:#f0b90b;vertical-align:middle;white-space:nowrap}
+  /* BoS confluence tier highlight (H4-anchored): best=gold, good=green, medium=blue */
+  .ptbl tr.tierbest td{background:color-mix(in srgb,#d4af37 15%,transparent)}
+  .ptbl tr.tierbest td:first-child{box-shadow:inset 3px 0 0 #d4af37}
+  .ptbl tr.tiergood td{background:color-mix(in srgb,var(--up) 10%,transparent)}
+  .ptbl tr.tiergood td:first-child{box-shadow:inset 3px 0 0 var(--up)}
+  .ptbl tr.tiermedium td{background:color-mix(in srgb,var(--accent,#3b82f6) 9%,transparent)}
+  .ptbl tr.tiermedium td:first-child{box-shadow:inset 3px 0 0 var(--accent,#3b82f6)}
+  .ptbl .tier{display:inline-block;margin-left:6px;font-size:9px;font-weight:800;letter-spacing:.04em;padding:1px 6px;border-radius:4px;border:1px solid;vertical-align:middle;white-space:nowrap}
+  .ptbl .tier.tbest{color:#f4d03f;border-color:#d4af37;background:color-mix(in srgb,#d4af37 16%,transparent)}
+  .ptbl .tier.tgood{color:var(--up);border-color:rgba(22,199,132,.6);background:color-mix(in srgb,var(--up) 13%,transparent)}
+  .ptbl .tier.tmedium{color:#60a5fa;border-color:rgba(59,130,246,.6);background:color-mix(in srgb,#3b82f6 13%,transparent)}
   /* 15M BoS = information only, never a gate — dotted border + muted tint to read as a note, arrow coloured by break direction */
   .ptbl .m15tag{display:inline-block;margin-left:6px;font-size:9px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px dotted var(--text-muted);opacity:.9;vertical-align:middle;white-space:nowrap}
   .ptbl .m15tag.up{color:var(--up)}.ptbl .m15tag.dn{color:var(--dn)}

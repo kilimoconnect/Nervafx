@@ -123,6 +123,19 @@ function h4BosFullContig(bars) {
   if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
   return cl > hi ? 'up' : cl < lo ? 'down' : null;
 }
+// BoS confluence tier (H4-anchored, from the ALIGNED per-timeframe BoS flags):
+//   best   = H4 + H1 + 15M (all three aligned)            → gold, "the best"
+//   good   = H4 + one of (H1 | 15M)                        → green
+//   medium = any other combo with ≥1 aligned BoS           → blue  (H4 only, 15M only, H1 only, H1+15M)
+//   null   = no aligned BoS                                → no highlight
+function bosTierOf(h4, h1, m15) {
+  h4 = !!h4; h1 = !!h1; m15 = !!m15;
+  if (h4 && h1 && m15) return 'best';
+  if (h4 && (h1 || m15)) return 'good';
+  if (h4 || h1 || m15) return 'medium';
+  return null;
+}
+
 // Per-full-bar version for the history walk: a dir array aligned to the FULL-bar array (same rule at each).
 function h4BreaksFullContig(fullBars) {
   return fullBars.map((c, i, arr) => {
@@ -944,6 +957,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
         m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
         h1Bos: h1d, h1BosAligned: (h1d != null && h1d === r.dir),
+        tier: bosTierOf(r.h4NowAligned, (h1d != null && h1d === r.dir), (m15d != null && m15d === r.dir)),
         leanStep: (pairLeanSteps[r.pair] != null) ? Math.round(pairLeanSteps[r.pair] * 1e4) / 1e4 : null,
         h4Struct: h4s ? h4s.score : null, h4StructAligned: h4s ? h4s.aligned : null,
         h4StructCandles: h4s ? h4s.candles : 0, h4StructPer: h4s ? h4s.per : null,
@@ -1208,3 +1222,4 @@ module.exports.rangeBosLast = rangeBosLast;
 module.exports.aggregateH4 = aggregateH4;
 module.exports.h4BosFullContig = h4BosFullContig;
 module.exports.h4BreaksFullContig = h4BreaksFullContig;
+module.exports.bosTierOf = bosTierOf;
