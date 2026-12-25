@@ -97,4 +97,37 @@ function calibrateSteps(built, opts) {
   return { steps, ranges, meta, params: { targetBricksPerDay: target, floorPp, roundPp, lookbackDays: o.lookbackDays || null } };
 }
 
-module.exports = { dailyRangeByCcy, stepFromRange, calibrateSteps, EAT_OFFSET_MS, DAY_MS };
+/**
+ * Mean daily pp range of ONE PAIR's RELATIVE INDEX (base currency ÷ quote currency) over a built index.
+ * The pair's "colour" (its directional lean) is a Renko on this relative index, so — exactly like the
+ * per-currency steps — each pair gets its OWN brick step from its own trailing volatility (never a flat
+ * step). relVal = value_base / value_quote; a day's range = max−min of 100·(relVal/dayFirst − 1).
+ *   built  result of buildIndices(byPair, {baseMs}); b,q = the pair's base/quote currency codes.
+ * Returns the mean daily range (pp) or null when there isn't enough data.
+ */
+function pairDailyRangeFromBuilt(built, b, q, minPointsPerDay) {
+  const minPts = minPointsPerDay || 10;
+  if (!built || !built.ok) return null;
+  const tl = built.timeline, sb = built.index[b], sq = built.index[q];
+  if (!tl || !sb || !sq) return null;
+  const days = new Map();
+  for (let i = 0; i < tl.length; i++) {
+    const vb = sb[i], vq = sq[i];
+    if (!(vb > 0) || !(vq > 0)) continue;
+    const d = Math.floor((tl[i] + EAT_OFFSET_MS) / DAY_MS);
+    let a = days.get(d); if (!a) { a = []; days.set(d, a); }
+    a.push(vb / vq);
+  }
+  const ranges = [];
+  days.forEach((vals) => {
+    const base = vals.find((v) => v > 0);
+    if (!(base > 0)) return;
+    let hi = -Infinity, lo = Infinity, cnt = 0;
+    for (const v of vals) { if (!(v > 0)) continue; const pp = 100 * (v / base - 1); if (pp > hi) hi = pp; if (pp < lo) lo = pp; cnt++; }
+    if (cnt < minPts) return;
+    ranges.push(hi - lo);
+  });
+  return ranges.length ? ranges.reduce((x, y) => x + y, 0) / ranges.length : null;
+}
+
+module.exports = { dailyRangeByCcy, stepFromRange, calibrateSteps, pairDailyRangeFromBuilt, EAT_OFFSET_MS, DAY_MS };

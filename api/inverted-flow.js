@@ -31,13 +31,13 @@ const { M5_MS, M15_MS, DAY_MS, PAIRS, CURRENCIES } = require('../research/compar
 const { instrumentFor, RES_MS, PAIR_RESOLUTIONS, DEFAULT_PAIR_RESOLUTION, DEFAULT_INDEX_STEP_PP, INDEX_CALIBRATION, FLOW_VERSION, pairPrecision, pairPip } = require('../research/flow/config');
 const { meanDailyRange: pairDailyRange, entryStep: pairEntryStep, entryBrick, ENTRY } = require('../research/flow/entryRenko');
 const { dirSeries, rankedSetups, participationSeries, IMPROVE_WINDOW_MS, IMPROVE_ALERT_MIN_BPS, GAP_FLOOR_BPS } = require('../research/flow/ranking');
-const { trackPerformance, currentLeanEpisode } = require('../research/flow/performance');
+const { trackPerformance, currentLeanEpisode, currentPairLeanEpisode } = require('../research/flow/performance');
 const { h4StructureScore } = require('../research/flow/h4structure');
 const { runBlocks } = require('../research/flow/blocks');
 const { runSegmented } = require('../research/flow/flowIndex');
 const { closeObs, indexObs, simulatedEURUSD } = require('../research/flow/observations');
 const { coverageForCandles, coverageForIndex } = require('../research/flow/coverage');
-const { calibrateSteps } = require('../research/flow/calibration');
+const { calibrateSteps, stepFromRange, pairDailyRangeFromBuilt } = require('../research/flow/calibration');
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
 const { flowRankScore } = require('../research/flow/flowRank');
 const { directionShift, shiftAgreesWithPp } = require('../research/flow/directionShift');
@@ -333,11 +333,23 @@ async function calibratedIndexSteps(sb, calBaseMs) {
       : await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(calBaseMs) }, 8);
     const built = buildIndices(by, { baseMs: tf === 'H1' ? CAL_H1_MS : M15_MS });
     const cal = built.ok ? calibrateSteps(built, { ...INDEX_CALIBRATION, fallbackStep: DEFAULT_INDEX_STEP_PP }) : null;
+    // PER-PAIR lean step: the pair's "colour" is a Renko on its relative index (base ÷ quote), so each
+    // pair gets its OWN step from its own trailing-180d relative volatility (same cadence target as the
+    // currencies) — never a flat/fixed brick point. Derived from the SAME 180-day build (no extra load).
+    const pairLeanSteps = {}, pairLeanMeta = {};
+    if (built.ok) {
+      PAIRS.forEach((p) => {
+        const pq = p.split('_');
+        const r = pairDailyRangeFromBuilt(built, pq[0], pq[1], INDEX_CALIBRATION.minPointsPerDay);
+        pairLeanSteps[p] = stepFromRange(r, { ...INDEX_CALIBRATION, fallbackStep: DEFAULT_INDEX_STEP_PP });
+        pairLeanMeta[p] = { dailyRangePp: (r != null && isFinite(r)) ? Math.round(r * 1e4) / 1e4 : null, floored: !!(r > 0 && r / INDEX_CALIBRATION.targetBricksPerDay < INDEX_CALIBRATION.floorPp) };
+      });
+    }
     data = (cal && cal.steps)
-      ? { ok: true, steps: cal.steps, ranges: cal.ranges, meta: cal.meta, params: cal.params, calBaseMs }
-      : { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, reason: built && built.reason }, calBaseMs };
+      ? { ok: true, steps: cal.steps, ranges: cal.ranges, meta: cal.meta, params: cal.params, pairLeanSteps, pairLeanMeta, calBaseMs }
+      : { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, reason: built && built.reason }, pairLeanSteps: {}, pairLeanMeta: {}, calBaseMs };
   } catch (e) {
-    data = { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, error: String((e && e.message) || e) }, calBaseMs };
+    data = { ok: false, steps: flatSteps(DEFAULT_INDEX_STEP_PP), meta: {}, params: { fallback: true, error: String((e && e.message) || e) }, pairLeanSteps: {}, pairLeanMeta: {}, calBaseMs };
   }
   _calCache = { key, data };
   return data;
@@ -762,14 +774,38 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       // 1 trading day (bridges a one-day wobble, never a multi-day reversal). ?flipTolHours overrides (0=strict).
       const flipTolRaw = parseFloat(q.flipTolHours);
       const flipToleranceMs = isFinite(flipTolRaw) ? Math.max(0, Math.min(72, flipTolRaw)) * 3600000 : DAY_MS;
-      // Pairs with an active opposing setup at the cutoff — the SAME hysteresis-aware episode walk
-      // trackPerformance uses, so a pair bridging a brief counter-brick stays listed (and keeps its original
-      // trigger) instead of blinking out at the exact cutoff the dip lands on (the drift you saw on AUD/JPY).
-      const activePairs = PAIRS.filter((p) => {
-        const pq = p.split('_'); const sb2 = cd.series[pq[0]], sq2 = cd.series[pq[1]];
-        if (!sb2 || !sq2 || !sb2.dir || !sq2.dir) return false;
-        return currentLeanEpisode(sb2.dir, sq2.dir, timelineMs, flipToleranceMs, EAT_OFFSET_MS).lean != null;
+      // PAIR-COLOUR LEAN: the setup's lean (and so its trigger/elapsed/max) is the PAIR'S OWN colour — a Renko
+      // on the pair's relative index (base.pp − quote.pp) with a per-pair calibrated step (same 180-day
+      // cadence target as the currencies; never a flat step). A single constituent currency wobbling no longer
+      // resets the setup — only the pair's own colour flipping (sustained past the hold-through tolerance) does.
+      // leanDirByPair[p] feeds BOTH membership and trackPerformance; absent (calibration failed) → fall back to
+      // the two-currency opposition walk so a data hiccup never empties the list.
+      const cal = await calibratedIndexSteps(sb, dayStart(cd.cutoffMs));
+      const pairLeanSteps = (cal && cal.pairLeanSteps) || {};
+      const pseudoTl = timelineMs.map((m) => ({ ms: m }));
+      const leanDirByPair = {};
+      PAIRS.forEach((p) => {
+        const pq = p.split('_'); const S = cd.series, A = S[pq[0]], B = S[pq[1]];
+        if (!A || !B || !A.pp || !B.pp || !A.ms) return;
+        const step = pairLeanSteps[p];
+        if (!(step > 0)) return;   // no calibrated step → leave undefined → currency-opposition fallback
+        const nrel = Math.min(A.pp.length, B.pp.length, A.ms.length);
+        const rel = [];
+        for (let i = 0; i < nrel; i++) { const v = A.pp[i] - B.pp[i]; if (isFinite(v)) rel.push({ ms: A.ms[i], value: v }); }
+        if (rel.length < 2) return;
+        const rb = runBlocks(rel, { anchor: 0, step, precision: 3, intervalMs: M15_MS });
+        leanDirByPair[p] = (rb && rb.ok) ? dirSeries(pseudoTl, rb.events) : null;
       });
+      // Pairs with an active lean at the cutoff — the SAME hysteresis-aware episode walk trackPerformance uses,
+      // so a pair bridging a brief pair-colour dip stays listed (and keeps its original trigger).
+      const leanEpisodeFor = (p) => {
+        const ld = leanDirByPair[p];
+        if (ld) return currentPairLeanEpisode(ld, timelineMs, flipToleranceMs, EAT_OFFSET_MS);
+        const pq = p.split('_'); const sb2 = cd.series[pq[0]], sq2 = cd.series[pq[1]];
+        if (!sb2 || !sq2 || !sb2.dir || !sq2.dir) return { lean: null, startIdx: -1 };
+        return currentLeanEpisode(sb2.dir, sq2.dir, timelineMs, flipToleranceMs, EAT_OFFSET_MS);
+      };
+      const activePairs = PAIRS.filter((p) => leanEpisodeFor(p).lean != null);
       // Per-bar gate maps over the timeline (daily BoS, intraday H1/H4 BoS, and the small M5 entry Renko).
       const bosByBar = {}, dailyByBar = {}, entryByBar = {};
       const entrySteps = await calibratedEntrySteps(sb, dayStart(cd.cutoffMs));
@@ -845,7 +881,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const PERF_WINDOW_MS = (Number(process.env.NFX_PERF_WINDOW_HOURS) || 24) * 3600000;
       const RENKO_WINDOW_MS = (Number(process.env.NFX_PERF_RENKO_HOURS) || 48) * 3600000;
       const RENKO_STEP_MULT = Number(process.env.NFX_PERF_RENKO_MULT) || 3;
-      const rows = trackPerformance({ series: cd.series, pairs: activePairs, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
+      const rows = trackPerformance({ series: cd.series, pairs: activePairs, leanByBar: leanDirByPair, bosByBar, dailyByBar, entryByBar, priceAt, pricePath, mfePricePath: h1PricePath, pipOf: pairPip, gapFloor: GAP_FLOOR_BPS, tzOffsetMs: EAT_OFFSET_MS, minDurationMs: 3600000, flipToleranceMs, hourlyVolPct, accelHours: 3, windowMs: PERF_WINDOW_MS, renkoWindowMs: RENKO_WINDOW_MS, renkoStepMult: RENKO_STEP_MULT });
       const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
       const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
       const H1_BOS_LOOKBACK = Number(process.env.NFX_PERF_H1BOS_BARS) || 6;
@@ -876,6 +912,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
         m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
         h1Bos: h1d, h1BosAligned: (h1d != null && h1d === r.dir),
+        leanStep: (pairLeanSteps[r.pair] != null) ? Math.round(pairLeanSteps[r.pair] * 1e4) / 1e4 : null,
         h4Struct: h4s ? h4s.score : null, h4StructAligned: h4s ? h4s.aligned : null,
         h4StructCandles: h4s ? h4s.candles : 0, h4StructPer: h4s ? h4s.per : null,
       });
@@ -899,7 +936,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         ok: true, version: FLOW_VERSION, mode, view: 'performance', render: 'table',
         asOfUtc: iso(cd.cutoffMs), baselineUtc: iso(cd.baselineMs),
         rows: visible,
-        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'h4Structure', rankFactors: ['h4Structure', 'netBricks'], h4StructCandles: H4_STRUCT_N, renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK, h1BosBars: H1_BOS_LOOKBACK, trackedCount, hiddenAdverse },
+        meta: { kind: 'performance', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS, m5Days: PERF_M5_DAYS, unit: 'pair pips/%', valueLabel: 'move since trigger', rankBy: 'h4Structure', rankFactors: ['h4Structure', 'netBricks'], h4StructCandles: H4_STRUCT_N, renkoWindowHours: RENKO_WINDOW_MS / 3600000, renkoStepMult: RENKO_STEP_MULT, rankWindowHours: PERF_WINDOW_MS / 3600000, volLookbackDays: 20, accelHours: 3, m15BosBars: M15_BOS_LOOKBACK, h1BosBars: H1_BOS_LOOKBACK, leanBy: 'pairColor', leanCadencePerDay: INDEX_CALIBRATION.targetBricksPerDay, trackedCount, hiddenAdverse },
         coverage: coverageForIndex(cd.built),
         disclaimer: 'Tracked-pair performance: each pair that QUALIFIED for the alert is tracked from its FIRST trigger in the current lean episode (active opposing setup + a recent trend-direction DAILY BoS + a trend-direction H4 BoS + an aligned small M5 ENTRY Renko + a positive gap) until the lean (the confirmed per-currency big-Renko direction for the pair) flips, when it drops off. Performance = the pair\'s OWN midpoint-close move from the trigger to the selected time, signed by the trade direction (pips and %). Pairs whose pips SINCE THE TRIGGER are negative are HIDDEN from the list and the email (still tracked — they reappear if they turn positive; a pair only drops off for good when its lean flips). RANKED by H4 CANDLE STRUCTURE — the last 5 completed 4-hour candles scored for how strongly their STRUCTURE agrees with the trade direction: body size and colour/direction (a candle closing in the trade way with a large body scores high), plus wicks (a wick rejecting the counter-trend side is supportive, a wick fading the trade side counts against). Newer candles and bigger candles weigh more; the score runs −1 (five candles firmly against) to +1 (five decisive candles firmly in the trade direction). NET RENKO BRICKS over the last 48 hours breaks ties — a noise-filtered measure of directional progress. Each pair\'s own midpoint closes over the trailing 48h are turned into a Renko brick series whose STEP (brick size) is calibrated to that pair\'s OWN recent movement (3× its mean per-bar % move in the window), so one brick is a comparable "real move" for EVERY pair regardless of its natural volatility. Net bricks = in-trend bricks − counter-trend bricks (signed by the trade direction) — noise-filtered directional progress, used here to BREAK TIES on equal H4 structure. The Move column shows the full favourable move since the trigger. Acceleration = recent vs prior 3h velocity from the pair\'s own price path (gaining vs losing momentum). Status: Strong (favourable over the window, not decelerating) · Slowing (favourable, decelerating) · Against (moving against the trade). Calculation-based (NOT email history) and reproducible at any ?asOf date. UNVALIDATED research — a high score is NOT a buy signal (a pair can be fast, clean yet overextended); not an order, fill, or profitability claim; no slippage, spread or costs modelled.',
       });

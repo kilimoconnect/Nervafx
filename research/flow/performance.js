@@ -74,6 +74,28 @@ function currentLeanEpisode(sbDir, sqDir, ms, flipTolMs, tz) {
 }
 
 /**
+ * Current lean EPISODE for a pair from the PAIR'S OWN colour — a single per-bar direction series that is the
+ * Renko on the pair's relative index (base ÷ quote, per-pair calibrated step). Same HOLD-THROUGH-BRIEF-DIPS
+ * hysteresis as currentLeanEpisode, but the lean is the PAIR'S direction, so a single constituent currency
+ * wobbling (which can break the two-currency opposition) no longer resets the setup — only the pair's own
+ * colour flipping, sustained beyond `flipTolMs` of TRADING time, does. leanDir[i] = 'up'|'down'|null (null =
+ * no confirmed brick yet). Returns { lean:'up'|'down'|null, startIdx, lastLeanIdx, n }.
+ */
+function currentPairLeanEpisode(leanDir, ms, flipTolMs, tz) {
+  const n = Math.min((leanDir || []).length, (ms || []).length);
+  const tol = flipTolMs || 0;
+  let lean = null, startIdx = -1, lastLeanIdx = -1;
+  for (let i = 0; i < n; i++) {
+    const cur = (leanDir[i] === 'up' || leanDir[i] === 'down') ? leanDir[i] : null;
+    if (cur && cur === lean) { lastLeanIdx = i; continue; }                // continuing the current lean
+    if (lean != null && lastLeanIdx >= 0 && businessDurationMs(ms[lastLeanIdx], ms[i], tz) <= tol) continue;  // brief opposite/neutral lapse — bridge
+    if (cur) { lean = cur; startIdx = i; lastLeanIdx = i; }                // genuine new episode (sustained)
+    else { lean = null; startIdx = -1; lastLeanIdx = -1; }                 // sustained break → no setup
+  }
+  return { lean, startIdx, lastLeanIdx, n };
+}
+
+/**
  * opts:
  *   series      { CCY: { ms:[], pp:[], dir:[], formDir:[] } } — index-aligned to one synchronized grid
  *   pairs       array of pair ids to consider (e.g. the pairs with an active setup at the cutoff)
@@ -137,6 +159,10 @@ function trackPerformance(opts) {
   // (renkoStepMult × mean |per-bar % move| in the window). 0 (default) = Renko off → rank by combinedScore.
   const renkoWindowMs = opts.renkoWindowMs || 0;
   const renkoStepMult = opts.renkoStepMult || 3;
+  // PAIR-COLOUR LEAN: { PAIR: ['up'|'down'|null, ...] } — the pair's own relative-index Renko direction per
+  // bar. When present for a pair, the lean episode (trigger/elapsed/max) is driven by the PAIR'S colour
+  // flipping, not by the two constituent currency indices opposing. Absent → fall back to currency opposition.
+  const leanByBar = opts.leanByBar || {};
 
   // Canonical timeline (longest currency ms — all share the grid).
   let ms = null;
@@ -152,8 +178,11 @@ function trackPerformance(opts) {
     const n = Math.min(sb.dir.length, sq.dir.length, N);
     if (n < 2) return;
     // Current lean episode (hold-through-brief-dips). SAME walk the API uses to decide list membership,
-    // so a pair that is bridging a brief counter-brick is both kept in the list AND tracked here.
-    const ep = currentLeanEpisode(sb.dir, sq.dir, ms, flipTolMs, tz);
+    // so a pair that is bridging a brief counter-brick is both kept in the list AND tracked here. The lean
+    // is driven by the PAIR'S OWN colour when leanByBar is supplied (a single constituent currency wobble no
+    // longer resets the setup), else by the two currencies' opposition (back-compat / calibration fallback).
+    const ld = leanByBar[pair];
+    const ep = ld ? currentPairLeanEpisode(ld, ms, flipTolMs, tz) : currentLeanEpisode(sb.dir, sq.dir, ms, flipTolMs, tz);
     if (ep.lean == null || ep.startIdx < 0) return;   // no active setup at the cutoff → not tracked
     const L = ep.lean, L0 = ep.startIdx, baseUp = (L === 'up');
     const green = baseUp ? b : q, red = baseUp ? q : b;
@@ -378,4 +407,4 @@ function trackPerformance(opts) {
   return out;
 }
 
-module.exports = { trackPerformance, businessDurationMs, currentLeanEpisode };
+module.exports = { trackPerformance, businessDurationMs, currentLeanEpisode, currentPairLeanEpisode };
