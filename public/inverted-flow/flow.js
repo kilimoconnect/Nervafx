@@ -582,7 +582,9 @@
       // (green), medium = any other combo with ≥1 aligned BoS (blue). Row is tinted + left-barred to match.
       var tier=r.tier||(function(){var a=!!r.h4NowAligned,b=!!(r.h1Bos&&r.h1BosAligned),c=!!(r.m15Bos&&r.m15BosAligned);return (a&&b&&c)?'best':(a&&(b||c))?'good':(a||b||c)?'medium':null;})();
       var tchip=tier?(' <span class="tier t'+tier+'" title="BoS confluence — '+(tier==='best'?'H4 + H1 + 15M (all three): the best':tier==='good'?'H4 + one of H1/15M: good':'single or non-H4 break: medium')+'">'+(tier==='best'?'🥇 BEST':tier==='good'?'GOOD':'MED')+'</span>'):'';
-      var rowCls=tier?('tier'+tier):(closeIn?'closerow':'');
+      // Row highlight: tier (BoS confluence) only. The "last close" state keeps its badge (ctag) but gets
+      // NO row highlight.
+      var rowCls=tier?('tier'+tier):'';
       var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
       var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1)+' pips';
       var pipsTxt=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);

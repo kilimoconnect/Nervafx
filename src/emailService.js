@@ -1689,7 +1689,8 @@ function perfTopEmail(data) {
     const up = !!r.leanUp;
     const color = up ? '#22c55e' : '#ef4444';
     const tier = TIER[tierOf(r)];
-    const frame = tier ? tier.bar : (r.lastCloseInTrend === true ? '#f59e0b' : '#334155');
+    // Left-border frame: tier (BoS confluence) only. The "last close" state keeps its badge but gets NO frame highlight.
+    const frame = tier ? tier.bar : '#334155';
     const bg = tier ? tier.bg : ((i < 3) ? 'rgba(148,163,184,0.10)' : '#0f172a');
     const net = (r.netBricks == null) ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks));
     const bricks = (r.renkoUp == null) ? '' : `<span style="color:#64748b;font-size:11px;margin-left:8px">${r.renkoUp}/${r.renkoDn} bricks</span>`;
