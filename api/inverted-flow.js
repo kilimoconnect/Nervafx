@@ -104,6 +104,37 @@ function aggregateH4(candles) {
   return Array.from(buckets.values()).sort((a, b) => a.openMs - b.openMs);
 }
 
+// A complete H4 bar aggregates 4 H1 candles. The ~2-hour Friday-close and Sunday-reopen fragments around
+// the weekend (and any mid-week data gap) produce PARTIAL buckets that are not real H4 candles — they must
+// not seed a Break of Structure.
+const H4_FULL_H1 = 4;
+// H4 BoS on FULL, CONTIGUOUS candles only (current value). The latest completed full H4 candle must close
+// beyond the range of the 2 full H4 candles IMMEDIATELY before it, with all three consecutive (openMs
+// exactly H4_MS apart). So a break never forms against a weekend fragment nor across the weekend gap — it
+// waits until there are 2+ fresh full H4 candles after the Sunday reopen, matching what a real chart shows.
+// Returns 'up' | 'down' | null.
+function h4BosFullContig(bars) {
+  const full = (bars || []).filter((b) => (b.count || 0) >= H4_FULL_H1).slice().sort((a, b) => a.openMs - b.openMs);
+  const n = full.length;
+  if (n < 3) return null;
+  const c = full[n - 1], p1 = full[n - 2], p2 = full[n - 3];
+  if (c.openMs - p1.openMs !== H4_MS || p1.openMs - p2.openMs !== H4_MS) return null;
+  const hi = Math.max(+p1.high, +p2.high), lo = Math.min(+p1.low, +p2.low), cl = +c.close;
+  if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
+  return cl > hi ? 'up' : cl < lo ? 'down' : null;
+}
+// Per-full-bar version for the history walk: a dir array aligned to the FULL-bar array (same rule at each).
+function h4BreaksFullContig(fullBars) {
+  return fullBars.map((c, i, arr) => {
+    if (i < 2) return null;
+    const p1 = arr[i - 1], p2 = arr[i - 2];
+    if (c.openMs - p1.openMs !== H4_MS || p1.openMs - p2.openMs !== H4_MS) return null;
+    const hi = Math.max(+p1.high, +p2.high), lo = Math.min(+p1.low, +p2.low), cl = +c.close;
+    if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
+    return cl > hi ? 'up' : cl < lo ? 'down' : null;
+  });
+}
+
 // Per-timeline-bar BoS direction for one pair, aligned to the synchronized index timeline (ms =
 // M15 completion times). For each bar it reports { h1, h4 } — the H1 BoS (the latest H1 completed by
 // that bar breaking its prior-2 range) and the H4 BoS (the same prior-2 rule on H4 bars aggregated
@@ -121,9 +152,10 @@ function bosBarsForPair(h1, h4, timelineMs) {
   // H1: per-candle prior-2 break dir, walked forward by completion time.
   const s1 = (h1 || []).slice().sort((a, b) => a.openMs - b.openMs);
   const brkH1 = prior2Breaks(s1);
-  // H4: per-bar prior-2 break dir, walked forward by completion time.
-  const s4 = (h4 || []).slice().sort((a, b) => a.openMs - b.openMs);
-  const brkH4 = prior2Breaks(s4);
+  // H4: only FULL, CONTIGUOUS candles count — drop the weekend fragments and never break across the
+  // weekend gap (walked forward by completion time over the full bars only).
+  const s4 = (h4 || []).filter((b) => (b.count || 0) >= H4_FULL_H1).slice().sort((a, b) => a.openMs - b.openMs);
+  const brkH4 = h4BreaksFullContig(s4);
   let hp = -1, fp = -1;
   for (let i = 0; i < N; i++) {
     const t = timelineMs[i];
@@ -576,7 +608,7 @@ async function computeCompareData(sb, q, asOfMs) {
   PAIRS.forEach((p) => {
     const d = structureDir(doneBy(m5by[p], M5_MS)); if (d) structures[p] = d;
     const h1Bos = bosDirH1Prior2(doneBy(h1by[p], H1_MS));
-    const h4Bos = bosDirH1Prior2(doneBy(h4by[p], H4_MS));
+    const h4Bos = h4BosFullContig(doneBy(h4by[p], H4_MS));
     if (h1Bos || h4Bos) bos[p] = { h1: h1Bos || null, h4: h4Bos || null };
   });
   // Confirmation-SPEED overlay config (research only, UNVALIDATED). Duration between confirmations is
@@ -1173,3 +1205,6 @@ module.exports.computeCompareData = computeCompareData;
 module.exports.computePerformanceData = computePerformanceData;
 module.exports.m15BosLast24 = m15BosLast24;
 module.exports.rangeBosLast = rangeBosLast;
+module.exports.aggregateH4 = aggregateH4;
+module.exports.h4BosFullContig = h4BosFullContig;
+module.exports.h4BreaksFullContig = h4BreaksFullContig;
