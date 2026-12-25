@@ -609,7 +609,12 @@
       else{
         h4Txt=(h4s>=0?'+':'')+h4s.toFixed(2);
         h4Col=h4s>=0?'var(--up)':'var(--dn)';
-        h4Glyph=(r.h4StructPer||[]).map(function(cdl){ return '<span style="color:'+(cdl.aligned?'var(--up)':'var(--dn)')+'">'+(cdl.aligned?'●':'○')+'</span>'; }).join('');
+        // Compact per-candle sparkline (since the trigger, oldest→newest): one thin bar per H4 candle —
+        // tall + solid = closed in the trade direction, short + faded = against. Far denser than ●/○ dots
+        // when a setup has run for many candles. Cap the count so a very old trigger can't stretch the row.
+        var per=(r.h4StructPer||[]), MAXD=60, shown=(per.length>MAXD)?per.slice(-MAXD):per;
+        var more=(per.length>MAXD)?('<span class="mut" style="font-size:9px;margin-right:2px" title="'+(per.length-MAXD)+' older candles not shown">+'+(per.length-MAXD)+'</span>'):'';
+        h4Glyph=more+shown.map(function(cdl){ return '<i style="display:inline-block;width:2px;height:'+(cdl.aligned?9:5)+'px;vertical-align:middle;margin-right:1px;background:'+(cdl.aligned?'var(--up)':'var(--dn)')+';opacity:'+(cdl.aligned?1:0.6)+'"></i>'; }).join('');
       }
       var h4Tip=(h4s==null)?'not enough completed H4 candles since the trigger yet':('structure score '+h4Txt+' · '+(r.h4StructAligned||0)+'/'+(r.h4StructCandles||0)+' H4 candles since the trigger closed in the trade direction');
       var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
@@ -621,7 +626,7 @@
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
         +'<td class="num" style="color:'+col+'" title="favourable pips since trigger">'+pipsTxt+'</td>'
         +'<td class="num" style="color:'+maxCol+'" title="'+maxTip+'">'+maxTxt+'</td>'
-        +'<td class="num" style="color:'+h4Col+';font-weight:800" title="'+h4Tip+'">'+h4Txt+' <span style="font-size:10px;letter-spacing:1px">'+h4Glyph+'</span></td>'
+        +'<td class="num" style="color:'+h4Col+';font-weight:800" title="'+h4Tip+'">'+h4Txt+' <span style="margin-left:4px;white-space:nowrap" title="each bar = one H4 candle since the trigger (oldest→newest); tall = closed in the trade direction, short = against">'+h4Glyph+'</span></td>'
         +'<td class="num mut">'+step+'</td>'
         +'<td class="num">'+bricks+'</td>'
         +'<td class="num" style="color:'+nbCol+';font-weight:800">'+nb+'</td>'
