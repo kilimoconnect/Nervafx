@@ -2,9 +2,15 @@ name: Backfill H4 candles
 
 # Runs the one-off H4 backfill (scripts/backfill-h4.js) on a clean runner using the repo secrets.
 # Fetches REAL OANDA H4 candles (5pm-NY-close aligned) for all 28 pairs from 2025-05-19 → now.
-# Manual dispatch only; idempotent (ON CONFLICT DO NOTHING), so safe to re-run to top up a gap.
+# Triggers: manual (Run workflow) AND automatically when this workflow or the script is pushed, so the
+# backfill fires once on push (same method as the M5 backfill). Idempotent (ON CONFLICT DO NOTHING) —
+# safe if it runs more than once.
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/backfill-h4.yml'
+      - 'scripts/backfill-h4.js'
 
 jobs:
   backfill:
