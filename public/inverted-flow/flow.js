@@ -557,7 +557,7 @@
       +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent) — green favourable, red adverse">Move&nbsp;%</th>'
       +'<th class="num" title="Favourable PIPS moved SINCE THE TRIGGER (the full trade so far), signed by the trade direction — green favourable, red adverse">Pips</th>'
       +'<th class="num" title="MAX favourable pips reached since the trigger (the peak of the move). ⤒ = currently at a NEW maximum; ↓ −N = pulled back N pips from the peak (pips decreasing).">Max</th>'
-      +'<th class="num" title="PRIMARY RANK — H4 candle-structure score over the last '+H4N+' completed 4-hour candles (−1…+1). Rewards candles that CLOSE in the trade direction with large bodies and wicks that reject the counter-trend side; penalises opposite candles. Newer and bigger candles weigh more. The dots show each candle (oldest→newest): filled = closed in the trade direction, hollow = against.">H4 Struct</th>'
+      +'<th class="num" title="PRIMARY RANK — H4 candle-structure score over the completed 4-hour candles SINCE THE TRIGGER (−1…+1; the count differs per pair by how long the setup has been live). Rewards candles that CLOSE in the trade direction with large bodies and wicks that reject the counter-trend side; penalises opposite candles. Newer and bigger candles weigh more. The dots show each candle (oldest→newest): filled = closed in the trade direction, hollow = against.">H4 Struct</th>'
       +'<th class="num" title="Renko brick size for this pair = '+RM+'× its mean per-bar % move over the last '+RW+'h. Calibrated per pair so one brick is a comparable real move for every pair.">Step</th>'
       +'<th class="num" title="Renko bricks over the last '+RW+'h: in-trend (with the trade) vs counter-trend (against). Each brick is one Step-sized move; counter-bricks mark pullbacks.">Bricks&nbsp;(in/vs)</th>'
       +'<th class="num" title="TIE-BREAKER — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress; breaks ties on equal H4 structure.">Net</th>'
@@ -611,7 +611,7 @@
         h4Col=h4s>=0?'var(--up)':'var(--dn)';
         h4Glyph=(r.h4StructPer||[]).map(function(cdl){ return '<span style="color:'+(cdl.aligned?'var(--up)':'var(--dn)')+'">'+(cdl.aligned?'●':'○')+'</span>'; }).join('');
       }
-      var h4Tip=(h4s==null)?'not enough H4 candles':('structure score '+h4Txt+' · '+(r.h4StructAligned||0)+'/'+(r.h4StructCandles||0)+' of the last candles closed in the trade direction');
+      var h4Tip=(h4s==null)?'not enough completed H4 candles since the trigger yet':('structure score '+h4Txt+' · '+(r.h4StructAligned||0)+'/'+(r.h4StructCandles||0)+' H4 candles since the trigger closed in the trade direction');
       var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
       var barCol=(h4s==null||h4s<0)?'var(--dn)':'var(--up)';
       h+='<tr data-pair="'+r.pair+'"'+(rowCls?(' class="'+rowCls+'"'):'')+'><td class="num">'+(i+1)+'</td>'

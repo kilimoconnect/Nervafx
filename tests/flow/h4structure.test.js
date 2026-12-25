@@ -62,3 +62,24 @@ test('fewer than minCandles usable candles → null', () => {
   assert.strictEqual(h4StructureScore([bullBody(100), bullBody(110)], true, { n: 5, minCandles: 3 }), null);
   assert.strictEqual(h4StructureScore([], true), null);
 });
+
+test('no n → scores EVERY candle passed in (since-trigger window of any length)', () => {
+  const cs = [bullBody(100), bullBody(110), bullBody(120), bullBody(130), bullBody(140), bullBody(150), bullBody(160)];
+  const r = h4StructureScore(cs, true); // no n → use all 7
+  assert.strictEqual(r.candles, 7, `expected all 7 candles, got ${r.candles}`);
+  assert.strictEqual(r.aligned, 7);
+  assert.ok(r.score > 0.5, `expected >0.5, got ${r.score}`);
+});
+
+test('recency is window-size-independent: strong candle LAST beats FIRST in a 7-candle window', () => {
+  const strong = bullBody(100), weak = C(100, 101, 97, 98);
+  const base = [weak, weak, weak, weak, weak, weak];
+  const strongLast = h4StructureScore(base.concat([strong]), true).score;             // all 7
+  const strongFirst = h4StructureScore([strong].concat(base), true).score;            // all 7
+  assert.ok(strongLast > strongFirst, `recency: last ${strongLast} > first ${strongFirst}`);
+});
+
+test('minCandles:1 → a single completed candle since the trigger still scores', () => {
+  const r = h4StructureScore([bullBody(100)], true, { minCandles: 1 });
+  assert.ok(r && r.candles === 1 && r.score > 0.5, `expected a 1-candle score, got ${JSON.stringify(r)}`);
+});

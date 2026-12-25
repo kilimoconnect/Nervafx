@@ -946,12 +946,17 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
       const M15_BOS_LOOKBACK = Number(process.env.NFX_PERF_M15BOS_BARS) || 24;
       const H1_BOS_LOOKBACK = Number(process.env.NFX_PERF_H1BOS_BARS) || 6;
       const H1_MS = 3600000; // H1 bar length (local; the module-level constant is H4_MS only)
-      const H4_STRUCT_N = Number(process.env.NFX_PERF_H4STRUCT_N) || 5;
+      // Minimum completed H4 candles since the trigger before a structure score is shown.
+      const H4_STRUCT_MIN = Number(process.env.NFX_PERF_H4STRUCT_MIN) || 1;
       const list = rows.map((r) => {
         const m15d = m15BosLast24(cd.byPair[r.pair], cd.cutoffMs, M15_BOS_LOOKBACK);
         const h1d = rangeBosLast(cd.h1ByPair[r.pair], cd.cutoffMs, H1_BOS_LOOKBACK, H1_MS);
-        const h4done = (cd.h4ByPair[r.pair] || []).filter((b) => (b.openMs + H4_MS) <= cd.cutoffMs);
-        const h4s = h4StructureScore(h4done, r.leanUp, { n: H4_STRUCT_N });
+        // H4 STRUCTURE is scored over the completed H4 candles SINCE THIS PAIR'S TRIGGER (the candle the
+        // trigger fell in, plus every H4 after it) — so the window length differs per pair by how long the
+        // setup has been live, instead of a fixed last-5. Falls back to all completed H4 if there's no trigger.
+        const h4all = (cd.h4ByPair[r.pair] || []).filter((b) => (b.openMs + H4_MS) <= cd.cutoffMs);
+        const h4done = (r.triggerMs != null) ? h4all.filter((b) => (b.openMs + H4_MS) > r.triggerMs) : h4all;
+        const h4s = h4StructureScore(h4done, r.leanUp, { minCandles: H4_STRUCT_MIN });
         return ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
