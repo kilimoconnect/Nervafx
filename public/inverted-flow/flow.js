@@ -557,7 +557,7 @@
       +'<th class="num" title="Move in the trade direction SINCE THE TRIGGER (the full trade so far; percent) — green favourable, red adverse">Move&nbsp;%</th>'
       +'<th class="num" title="Favourable PIPS moved SINCE THE TRIGGER (the full trade so far), signed by the trade direction — green favourable, red adverse">Pips</th>'
       +'<th class="num" title="MAX favourable pips reached since the trigger (the peak of the move). ⤒ = currently at a NEW maximum; ↓ −N = pulled back N pips from the peak (pips decreasing).">Max</th>'
-      +'<th class="num" title="PRIMARY RANK — H4 candle-structure score over the completed 4-hour candles SINCE THE TRIGGER (−1…+1; the count differs per pair by how long the setup has been live). Rewards candles that CLOSE in the trade direction with large bodies and wicks that reject the counter-trend side; penalises opposite candles. Newer and bigger candles weigh more. The dots show each candle (oldest→newest): filled = closed in the trade direction, hollow = against.">H4 Struct</th>'
+      +'<th class="num" title="PRIMARY RANK — H4 candle-structure score over the completed 4-hour candles SINCE THE TRIGGER (−1…+1; the count differs per pair by how long the setup has been live). Rewards candles that CLOSE in the trade direction with large bodies and wicks that reject the counter-trend side; penalises opposite candles. Newer and bigger candles weigh more.">H4 Struct</th>'
       +'<th class="num" title="Renko brick size for this pair = '+RM+'× its mean per-bar % move over the last '+RW+'h. Calibrated per pair so one brick is a comparable real move for every pair.">Step</th>'
       +'<th class="num" title="Renko bricks over the last '+RW+'h: in-trend (with the trade) vs counter-trend (against). Each brick is one Step-sized move; counter-bricks mark pullbacks.">Bricks&nbsp;(in/vs)</th>'
       +'<th class="num" title="TIE-BREAKER — Net bricks = in-trend − counter-trend Renko bricks over the last '+RW+'h. Noise-filtered directional progress; breaks ties on equal H4 structure.">Net</th>'
@@ -602,19 +602,13 @@
       var nbCol=(r.netBricks==null)?'var(--muted)':(r.netBricks>=0?'var(--up)':'var(--dn)');
       var nb=(r.netBricks==null)?'<span title="no Renko score">—</span>':((r.netBricks>=0?'+':'−')+Math.abs(r.netBricks));
       var run=(r.curRun==null||r.curRun===0)?'<span class="mut" title="latest brick is a counter-brick — pulling back right now">0</span>':(''+r.curRun);
-      // H4 STRUCTURE (primary rank) — score + a per-candle dot glyph (oldest→newest; filled = closed in-trend)
+      // H4 STRUCTURE (primary rank) — score only (the per-candle glyph was dropped per request).
       var h4s=(r.h4Struct==null)?null:Number(r.h4Struct);
-      var h4Txt,h4Col,h4Glyph='';
+      var h4Txt,h4Col;
       if(h4s==null){ h4Txt='—'; h4Col='var(--muted)'; }
       else{
         h4Txt=(h4s>=0?'+':'')+h4s.toFixed(2);
         h4Col=h4s>=0?'var(--up)':'var(--dn)';
-        // Compact per-candle sparkline (since the trigger, oldest→newest): one thin bar per H4 candle —
-        // tall + solid = closed in the trade direction, short + faded = against. Far denser than ●/○ dots
-        // when a setup has run for many candles. Cap the count so a very old trigger can't stretch the row.
-        var per=(r.h4StructPer||[]), MAXD=60, shown=(per.length>MAXD)?per.slice(-MAXD):per;
-        var more=(per.length>MAXD)?('<span class="mut" style="font-size:9px;margin-right:2px" title="'+(per.length-MAXD)+' older candles not shown">+'+(per.length-MAXD)+'</span>'):'';
-        h4Glyph=more+shown.map(function(cdl){ return '<i style="display:inline-block;width:2px;height:'+(cdl.aligned?9:5)+'px;vertical-align:middle;margin-right:1px;background:'+(cdl.aligned?'var(--up)':'var(--dn)')+';opacity:'+(cdl.aligned?1:0.6)+'"></i>'; }).join('');
       }
       var h4Tip=(h4s==null)?'not enough completed H4 candles since the trigger yet':('structure score '+h4Txt+' · '+(r.h4StructAligned||0)+'/'+(r.h4StructCandles||0)+' H4 candles since the trigger closed in the trade direction');
       var barw=Math.max(3,Math.round(Math.abs(h4s||0)/maxQ*100));
@@ -626,7 +620,7 @@
         +'<td class="num" style="color:'+col+'" title="'+pips+' since trigger">'+pct+'</td>'
         +'<td class="num" style="color:'+col+'" title="favourable pips since trigger">'+pipsTxt+'</td>'
         +'<td class="num" style="color:'+maxCol+'" title="'+maxTip+'">'+maxTxt+'</td>'
-        +'<td class="num" style="color:'+h4Col+';font-weight:800" title="'+h4Tip+'">'+h4Txt+' <span style="margin-left:4px;white-space:nowrap" title="each bar = one H4 candle since the trigger (oldest→newest); tall = closed in the trade direction, short = against">'+h4Glyph+'</span></td>'
+        +'<td class="num" style="color:'+h4Col+';font-weight:800" title="'+h4Tip+'">'+h4Txt+'</td>'
         +'<td class="num mut">'+step+'</td>'
         +'<td class="num">'+bricks+'</td>'
         +'<td class="num" style="color:'+nbCol+';font-weight:800">'+nb+'</td>'
