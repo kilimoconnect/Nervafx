@@ -79,7 +79,7 @@
     kind: qp('instrument') && qp('instrument').indexOf('IDX:')===0 ? 'index' : (qp('kind')||'pair'),
     instrument: qp('instrument') || 'EUR_USD',
     mode: 'close',
-    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':(qp('view')==='performance'?'performance':'single')),
+    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':(qp('view')==='performance'?'performance':(qp('view')==='strength'?'strength':'single'))),
     resolution: qp('resolution') || 'M5',
     step: qp('step') ? parseFloat(qp('step')) : null,
     asOf: qp('asOf') ? +qp('asOf') : null,
@@ -95,6 +95,8 @@
     zoom: 1,
     cursor: null,            // replay cursor (null = full)
     data: null, computed: null, play: null, speed: 4,
+    // Price Strength view: client-side playback cursor (ms; null = tip) + table sort + play timer.
+    strCursor: null, strSort: (function(){ try{var v=localStorage.getItem('nfx_str_sort'); if(v==='signed'||v==='abs')return v;}catch(e){} return 'abs'; })(), strPlay: null,
   };
   if (S.instrument.indexOf('IDX:')===0) S.kind='index';
 
@@ -108,6 +110,7 @@
     if(S.view==='compare'){p.view='compare';}
     else if(S.view==='participation'){p.view='participation';}
     else if(S.view==='performance'){p.view='performance';}
+    else if(S.view==='strength'){p.view='strength';}
     else if(S.view==='sim'){p.view='sim';}
     else {p.instrument=S.instrument; if(S.kind==='pair')p.resolution=S.resolution;}
     if(S.step!=null)p.step=S.step;
@@ -124,6 +127,7 @@
     if(S.view==='compare'){var u='/api/inverted-flow?view=compare'; if(S.step!=null)u+='&step='+S.step; if(S.asOf)u+='&asOf='+S.asOf; if(S.date)u+='&date='+encodeURIComponent(S.date); return u;}
     if(S.view==='participation'){var up='/api/inverted-flow?view=participation'; if(S.step!=null)up+='&step='+S.step; if(S.asOf)up+='&asOf='+S.asOf; return up;}
     if(S.view==='performance'){var upf='/api/inverted-flow?view=performance'; if(S.asOf)upf+='&asOf='+S.asOf; return upf;}
+    if(S.view==='strength'){var us='/api/currency-strength?1=1'; if(S.asOf)us+='&asOf='+S.asOf; return us;}
     var u='/api/inverted-flow?instrument='+encodeURIComponent(S.instrument);
     if(S.kind==='pair')u+='&resolution='+S.resolution;
     if(S.step!=null)u+='&step='+S.step;
@@ -878,6 +882,174 @@
     return svg;
   }
 
+  // ========================= PRICE STRENGTH (price-event currency strength) =========================
+  // Reads /api/currency-strength. Strength = each zero-sum 1/8 log-pp currency index now MINUS its
+  // value K price-events ago (one shared event clock for the basket). All playback below is pure
+  // PRESENTATION over the arrays the server already sent (events + recent snapshot tail) — scores at
+  // any cursor are reconstructed causally (event n references event n−K), never refetched, never
+  // forward-looking. The header's EAT date picker + ● Live do the hard server-side replay/return.
+  var STR_COL={USD:'#60a5fa',EUR:'#f6c453',GBP:'#c084fc',JPY:'#f87171',CHF:'#34d399',CAD:'#fb923c',AUD:'#22d3ee',NZD:'#a3e635'};
+  function strEventByN(events,n){ if(!events.length)return null; var i=n-events[0].n; return (i>=0&&i<events.length)?events[i]:null; }
+  function strScoresAtEvent(events,n,K){ if(n<K)return null; var cur=strEventByN(events,n),ref=strEventByN(events,n-K); if(!cur||!ref)return null; var o={}; CCYS.forEach(function(c){o[c]=cur.idx[c]-ref.idx[c];}); return o; }
+  // Scores shown at the current cursor (ms). null cursor = the tip (server-authoritative scores).
+  function strScoresAt(d,ms){
+    if(ms==null){ if(!d.scores)return null; var o={}; d.scores.forEach(function(x){o[x.ccy]=x.score;}); return o; }
+    for(var i=0;i<d.events.length;i++){ if(d.events[i].ms===ms) return strScoresAtEvent(d.events,d.events[i].n,d.K); }
+    for(var j=0;j<d.tail.length;j++){ if(d.tail[j].ms===ms){ var t=d.tail[j]; if(t.eventNo<d.K)return null; var ref=strEventByN(d.events,t.eventNo-d.K); if(!ref)return null; var o2={}; CCYS.forEach(function(c){o2[c]=t.idx[c]-ref.idx[c];}); return o2; } }
+    var last=null; for(var k=0;k<d.events.length;k++){ if(d.events[k].ms<=ms)last=d.events[k]; else break; } return last?strScoresAtEvent(d.events,last.n,d.K):null;
+  }
+  function strEventNoAt(d,ms){ if(ms==null)return d.m; for(var i=0;i<d.events.length;i++){ if(d.events[i].ms===ms)return d.events[i].n; } for(var j=0;j<d.tail.length;j++){ if(d.tail[j].ms===ms)return d.tail[j].eventNo; } var last=d.m; for(var k=0;k<d.events.length;k++){ if(d.events[k].ms<=ms)last=d.events[k].n; else break; } return last; }
+  function strRanked(sc){ return CCYS.map(function(c){return {ccy:c,score:sc[c]};}).sort(function(a,b){return b.score-a.score;}); }
+  function strPairRows(sc){ return PAIRS.map(function(p){var ab=p.split('_');return {pair:p,base:ab[0],quote:ab[1],score:sc[ab[0]]-sc[ab[1]]};}); }
+  function strFmt(v){ return (v>=0?'+':'')+v.toFixed(3); }
+
+  // Strength (score, pp) vs PRICE-EVENT NUMBER — one line per currency; a marker at the cursor event.
+  function strChart(d,curN){
+    var W=960,H=300,padL=44,padR=12,padT=12,padB=26;
+    var evs=d.events||[], series={}; CCYS.forEach(function(c){series[c]=[];});
+    var xs=[], vMin=Infinity,vMax=-Infinity;
+    evs.forEach(function(e){ var sc=strScoresAtEvent(evs,e.n,d.K); if(!sc)return; xs.push(e.n); CCYS.forEach(function(c){ var v=sc[c]; series[c].push({n:e.n,v:v}); if(v<vMin)vMin=v; if(v>vMax)vMax=v; }); });
+    var svg=el('svg',{viewBox:'0 0 '+W+' '+H,preserveAspectRatio:'none'});
+    if(!xs.length){ var tx=el('text',{x:W/2,y:H/2,fill:'var(--text-muted)','text-anchor':'middle','font-size':13}); tx.textContent='Warming up — not enough price events yet to chart strength.'; svg.appendChild(tx); return svg; }
+    var nMin=xs[0],nMax=xs[xs.length-1]; if(nMax===nMin)nMax=nMin+1;
+    var pad=(vMax-vMin)*0.12||0.1; vMin-=pad; vMax+=pad;
+    var xAt=function(n){return padL+(n-nMin)/(nMax-nMin)*(W-padL-padR);};
+    var yAt=function(v){return padT+(vMax-v)/(vMax-vMin)*(H-padT-padB);};
+    // zero line + a couple of y gridlines
+    [vMin,(vMin+vMax)/2,vMax].forEach(function(gv){ var y=yAt(gv); svg.appendChild(el('line',{x1:padL,y1:y.toFixed(1),x2:W-padR,y2:y.toFixed(1),stroke:'var(--flow-grid)','stroke-width':1})); var lb=el('text',{x:padL-6,y:(y+3).toFixed(1),fill:'var(--flow-axis)','text-anchor':'end','font-size':9}); lb.textContent=gv.toFixed(2); svg.appendChild(lb); });
+    var yz=yAt(0); svg.appendChild(el('line',{x1:padL,y1:yz.toFixed(1),x2:W-padR,y2:yz.toFixed(1),stroke:'var(--flow-axis)','stroke-width':1,'stroke-dasharray':'3 3'}));
+    // x ticks (event numbers)
+    for(var t=0;t<=4;t++){ var nn=Math.round(nMin+(nMax-nMin)*t/4); var x=xAt(nn); var xt=el('text',{x:x.toFixed(1),y:H-8,fill:'var(--flow-axis)','text-anchor':'middle','font-size':9}); xt.textContent='E'+nn; svg.appendChild(xt); }
+    // cursor marker
+    if(curN!=null&&curN>=nMin&&curN<=nMax){ var cx=xAt(curN); svg.appendChild(el('line',{x1:cx.toFixed(1),y1:padT,x2:cx.toFixed(1),y2:H-padB,stroke:'var(--flow-signal)','stroke-width':1,'stroke-opacity':.7})); }
+    CCYS.forEach(function(c){ var pts=series[c].map(function(p){return xAt(p.n).toFixed(1)+','+yAt(p.v).toFixed(1);}).join(' '); svg.appendChild(el('polyline',{points:pts,fill:'none',stroke:STR_COL[c],'stroke-width':1.6,'stroke-opacity':.95})); });
+    return svg;
+  }
+
+  function renderStrength(){
+    var d=S.data||{}; host.innerHTML='';
+    if(d.available===false){ var nb=document.createElement('div'); nb.className='coverage warn'; nb.textContent='Price Strength unavailable: '+(d.reason||'no data'); host.appendChild(nb); return; }
+    if(!d.ok||!d.events){ host.innerHTML='<div class="banner warn">'+esc((d&&d.reason)||'Price Strength unavailable')+'</div>'; return; }
+    var cursorMs=S.strCursor;
+    var sc=strScoresAt(d,cursorMs);
+    var curN=strEventNoAt(d,cursorMs);
+    var isTip=(cursorMs==null);
+
+    // ---- status / meta line ----
+    var meta=document.createElement('div'); meta.className='strmeta';
+    var mh='<span class="pill '+(d.live?'live':'replay')+'">'+(d.live?'● Latest':'◷ Replay')+'</span>';
+    if(!d.live&&d.requestedAsOfUtc) mh+='<span>selected <b>'+eatStamp(Date.parse(d.requestedAsOfUtc))+'</b></span>';
+    mh+='<span>data <b>'+(d.dataUtc?eatStamp(Date.parse(d.dataUtc)):'—')+'</b></span>';
+    mh+='<span>threshold h = <b>'+d.h+' pp</b></span><span>depth K = <b>'+d.K+'</b> events</span>';
+    mh+='<span>event <b>E'+curN+'</b> / '+d.m+(isTip?'':' (stepped)')+'</span>';
+    if(d.referenceEvent) mh+='<span>ref <b>E'+d.referenceEvent.n+'</b> · '+eatStamp(d.referenceEvent.ms)+'</span>';
+    if(d.stale) mh+='<span class="pill stale" title="The newest completed M15 snapshot is well behind the selected moment (weekend, closure or a stalled feed).">⚠ stale '+durStr(d.staleMs)+'</span>';
+    if(d.gaps&&d.gaps.length) mh+='<span class="pill warm" title="Gaps in the synchronized M15 stream (weekends/closures) over the loaded window — reported, never filled.">'+d.gaps.length+' gap'+(d.gaps.length===1?'':'s')+'</span>';
+    meta.innerHTML=mh; host.appendChild(meta);
+
+    // ---- warm-up: not enough events to score yet ----
+    if(!sc){
+      var wb=document.createElement('div'); wb.className='banner warn';
+      wb.innerHTML= d.warmup ? ('Warming up — '+d.m+' of '+d.K+' price events recorded. Strength needs at least K+1 events (another <b>'+d.need+'</b> to go). No shorter reference depth is substituted.')
+        : 'No strength available at this point (before enough price events existed here).';
+      host.appendChild(wb);
+      if(d.events&&d.events.length){ var cw0=document.createElement('div'); cw0.className='strchartwrap'; cw0.appendChild(strChart(d,curN)); host.appendChild(cw0); }
+      strControls(d); return;
+    }
+
+    // ---- 8 ranked currency cards ----
+    var ranked=strRanked(sc), absMax=0; ranked.forEach(function(x){ if(Math.abs(x.score)>absMax)absMax=Math.abs(x.score); }); if(absMax<=0)absMax=1;
+    var cards=document.createElement('div'); cards.className='strcards';
+    ranked.forEach(function(x,i){
+      var card=document.createElement('div'); card.className='strcard';
+      var cls=x.score>1e-9?'up':(x.score<-1e-9?'dn':'flat');
+      var w=Math.round(Math.abs(x.score)/absMax*100);
+      card.innerHTML='<span class="rk">#'+(i+1)+'</span><div class="ccy">'+x.ccy+'</div>'
+        +'<div class="sc '+cls+'">'+strFmt(x.score)+'<span class="u">pp</span></div>'
+        +'<span class="sbar '+(cls==='flat'?'up':cls)+'" style="width:'+w+'%"></span>';
+      card.addEventListener('click',function(){ S.view='single'; S.kind='index'; S.instrument='IDX:'+x.ccy; nav({view:null,instrument:'IDX:'+x.ccy}); });
+      cards.appendChild(card);
+    });
+    host.appendChild(cards);
+
+    // ---- strength-vs-event chart ----
+    var cw=document.createElement('div'); cw.className='strchartwrap'; cw.appendChild(strChart(d,curN)); host.appendChild(cw);
+    var lg=document.createElement('div'); lg.className='strlegend';
+    lg.innerHTML=CCYS.map(function(c){return '<span class="k"><span class="sw" style="background:'+STR_COL[c]+'"></span>'+c+'</span>';}).join('')
+      +'<span class="k">x = price-event number · y = strength (pp) · marker = current event</span>';
+    host.appendChild(lg);
+
+    // ---- playback controls ----
+    strControls(d);
+
+    // ---- sortable 28-pair table ----
+    var rows=strPairRows(sc);
+    if(S.strSort==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);}); else rows.sort(function(a,b){return b.score-a.score;});
+    var pr=document.createElement('div'); pr.className='pairrank';
+    var arAbs=S.strSort==='abs'?'<span class="ar">▾</span>':'', arSig=S.strSort==='signed'?'<span class="ar">▾</span>':'';
+    var h='<h3>All 28 pair strengths <span class="mut" style="font-weight:400">Sₐ−B = S(base) − S(quote), pp · sort:</span>'
+      +' <span class="flt strsort" data-sort="abs">|magnitude|'+arAbs+'</span>'
+      +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Base</th><th>Quote</th><th class="num">Strength (pp)</th><th style="width:34%">&nbsp;</th></tr></thead><tbody>';
+    var pMax=0; rows.forEach(function(r){ if(Math.abs(r.score)>pMax)pMax=Math.abs(r.score); }); if(pMax<=0)pMax=1;
+    rows.forEach(function(r,i){ var up=r.score>=0; var w=Math.max(3,Math.round(Math.abs(r.score)/pMax*100));
+      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
+        +'<td class="s">'+r.base+'</td><td class="w">'+r.quote+'</td>'
+        +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+strFmt(r.score)+'</td>'
+        +'<td><span class="bar" style="width:'+w+'%;background:'+(up?'var(--up)':'var(--dn)')+'"></span></td></tr>'; });
+    h+='</tbody></table>';
+    pr.innerHTML=h; host.appendChild(pr);
+    pr.querySelectorAll('.strsort').forEach(function(sp){ sp.addEventListener('click',function(){ S.strSort=sp.getAttribute('data-sort'); try{localStorage.setItem('nfx_str_sort',S.strSort);}catch(e){} renderStrength(); }); });
+    pr.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
+
+    // ---- disclaimer ----
+    var dc=document.createElement('div'); dc.className='strnote'; dc.textContent=d.disclaimer||''; host.appendChild(dc);
+  }
+
+  function strStopPlay(){ if(S.strPlay){clearInterval(S.strPlay);S.strPlay=null;} }
+  function strSetCursor(ms){ S.strCursor=ms; renderStrength(); }
+  function strControls(d){
+    var bar=document.createElement('div'); bar.className='strctrl';
+    bar.innerHTML='<button class="btn tiny" data-a="pe">◂◂ event</button>'
+      +'<button class="btn tiny" data-a="ps">◂ snap</button>'
+      +'<button class="btn tiny" data-a="play">'+(S.strPlay?'❚❚ Pause':'▶ Play')+'</button>'
+      +'<button class="btn tiny" data-a="ns">snap ▸</button>'
+      +'<button class="btn tiny" data-a="ne">event ▸▸</button>'
+      +'<button class="btn tiny" data-a="latest">⤒ latest</button>'
+      +'<span class="ctl">Speed <select data-a="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select></span>'
+      +'<span class="pos">'+(S.strCursor==null?'at latest event E'+d.m:('stepped to '+eatStamp(S.strCursor)))+'</span>';
+    host.appendChild(bar);
+    var sel=bar.querySelector('select[data-a="speed"]'); if(sel)sel.value=String(S.speed);
+    var tailMs=(d.tail||[]).map(function(t){return t.ms;});
+    var evMs=(d.events||[]).map(function(e){return e.ms;});
+    var tip=d.dataMs;
+    function curOr(def){ return S.strCursor==null?def:S.strCursor; }
+    function stepSnap(dir){ strStopPlay(); var cur=curOr(tip); var i=tailMs.indexOf(cur); if(i<0){ // nearest
+        i=tailMs.length-1; for(var k=0;k<tailMs.length;k++){ if(tailMs[k]<=cur)i=k; } }
+      var ni=i+dir; if(ni<0)ni=0; if(ni>=tailMs.length){ strSetCursor(null); return; } strSetCursor(tailMs[ni]===tip?null:tailMs[ni]); }
+    function stepEvent(dir){ strStopPlay(); var cur=curOr(tip); var target=null;
+      if(dir>0){ for(var a=0;a<evMs.length;a++){ if(evMs[a]>cur){target=evMs[a];break;} } }
+      else { for(var b=evMs.length-1;b>=0;b--){ if(evMs[b]<cur){target=evMs[b];break;} } }
+      if(target==null){ if(dir>0)strSetCursor(null); return; } strSetCursor(target===tip?null:target); }
+    bar.querySelector('[data-a="ps"]').onclick=function(){ stepSnap(-1); };
+    bar.querySelector('[data-a="ns"]').onclick=function(){ stepSnap(1); };
+    bar.querySelector('[data-a="pe"]').onclick=function(){ stepEvent(-1); };
+    bar.querySelector('[data-a="ne"]').onclick=function(){ stepEvent(1); };
+    bar.querySelector('[data-a="latest"]').onclick=function(){ strStopPlay(); strSetCursor(null); };
+    if(sel)sel.onchange=function(){ S.speed=parseFloat(this.value)||4; if(S.strPlay){strStopPlay();bar.querySelector('[data-a="play"]').click();} };
+    bar.querySelector('[data-a="play"]').onclick=function(){
+      if(S.strPlay){ strStopPlay(); renderStrength(); return; }
+      if(!tailMs.length){ return; }
+      // Start near the beginning of the recent tail, step forward to the tip (presentation only).
+      if(S.strCursor==null) S.strCursor=tailMs[0];
+      S.strPlay=setInterval(function(){
+        var cur=S.strCursor==null?tip:S.strCursor; var i=tailMs.indexOf(cur); if(i<0)i=0; var ni=i+1;
+        if(ni>=tailMs.length){ strStopPlay(); strSetCursor(null); } else { S.strCursor=(tailMs[ni]===tip?null:tailMs[ni]); renderStrength(); }
+      }, Math.max(40,400/S.speed));
+      renderStrength();
+    };
+  }
+
   // ========================= header / coverage / legend =========================
   function renderHeader(){
     var d=S.data, hdr=document.getElementById('charthdr'), cov=document.getElementById('coverage');
@@ -889,7 +1061,7 @@
       else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b> · continuous '+((m.lookbackDays)||45)+'-day engine (matches 8-Index Compare) · width = basket snapshots';
     }
     // the compare, performance & participation views render their own title/coverage inside #host — keep header empty
-    var ownHead=(S.view==='compare'||S.view==='participation'||S.view==='performance');
+    var ownHead=(S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength');
     hdr.innerHTML=ownHead?'':('<div class="chrow"><span class="chTitle">'+esc(title)+'</span></div><div class="chSub">'+sub+'</div>');
     // coverage
     var c='';
@@ -903,7 +1075,7 @@
     cov.innerHTML=ownHead?'':c;
     // legend
     var leg=document.getElementById('legend');
-    if(S.view==='performance'){
+    if(S.view==='performance'||S.view==='strength'){
       leg.innerHTML='';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
     }
@@ -953,6 +1125,7 @@
     if(S.view==='compare'){ destroyLW(); destroyPLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='participation'){ destroyLW(); renderParticipation(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='performance'){ destroyLW(); destroyPLW(); renderPerformance(); document.getElementById('replaybar').style.display='none'; }
+    else if(S.view==='strength'){ destroyLW(); destroyPLW(); renderStrength(); document.getElementById('replaybar').style.display='none'; }
     else { destroyPLW(); renderSingle(); renderReplay(); }
     syncControls();
   }
@@ -976,12 +1149,12 @@
     var m=S.data&&S.data.meta;
     var stepIn=document.getElementById('stepIn'), unit=document.getElementById('stepUnit'), lbl=document.getElementById('stepLbl');
     if(m){ stepIn.value=m.step; if(m.kind==='index'){unit.textContent='pp';lbl.textContent='Step';stepIn.step='0.01';}else{unit.textContent='('+m.stepPips+' pip)';lbl.textContent='Step';stepIn.step=String(m.pip);} }
-    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation'||S.view==='performance')?'none':'inline-flex';
+    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength')?'none':'inline-flex';
   }
 
   // wire events
   document.querySelectorAll('#kindSeg button').forEach(function(b){b.onclick=function(){ S.kind=b.getAttribute('data-kind'); S.instrument = S.kind==='index'?'IDX:EUR':'EUR_USD'; S.step=null; S.view='single'; nav({view:null,instrument:S.instrument, resolution:S.kind==='pair'?S.resolution:null}); };});
-  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='performance')nav({view:'performance',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
+  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='performance')nav({view:'performance',instrument:null,resolution:null,step:null}); else if(v==='strength')nav({view:'strength',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
   document.querySelectorAll('#resSeg button').forEach(function(b){b.onclick=function(){ S.resolution=b.getAttribute('data-res'); S.step=null; nav({resolution:S.resolution,step:null}); };});
   document.getElementById('instSel').onchange=function(){ S.instrument=this.value; S.kind=this.value.indexOf('IDX:')===0?'index':'pair'; nav({instrument:S.instrument}); };
   document.getElementById('instSearch').oninput=function(){ buildInstruments(); };
@@ -1010,7 +1183,7 @@
     if(window.innerWidth===_lastW) return;            // height-only (mobile toolbar) → ignore
     _lastW=window.innerWidth;
     if(_rzT)clearTimeout(_rzT);
-    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='performance')renderPerformance(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
+    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='performance')renderPerformance(); else if(S.view==='strength')renderStrength(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
   });
 
   buildInstruments();

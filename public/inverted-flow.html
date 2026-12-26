@@ -221,6 +221,35 @@
   .foot b{color:var(--text)}
   .banner{font-size:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:6px 0;color:var(--text-muted);background:var(--bg-card)}
   .banner.warn{border-color:#6b5e1a;color:var(--yellow)}
+  /* ---- Price Strength (price-event currency strength) ---- */
+  .strmeta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:11.5px;color:var(--text-muted);margin:2px 0 10px}
+  .strmeta b{color:var(--text);font-weight:700}
+  .strmeta .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg-card);font-weight:700;color:var(--text)}
+  .strmeta .pill.live{color:var(--up);border-color:rgba(22,199,132,.45)}
+  .strmeta .pill.replay{color:#60a5fa;border-color:rgba(59,130,246,.45)}
+  .strmeta .pill.warm{color:var(--yellow);border-color:rgba(240,185,11,.5)}
+  .strmeta .pill.stale{color:var(--dn);border-color:rgba(246,70,93,.5)}
+  .strcards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:2px 0 14px}
+  @media(max-width:1040px){.strcards{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:560px){.strcards{grid-template-columns:1fr}}
+  .strcard{position:relative;background:var(--flow-bg);border:1px solid var(--border);border-radius:12px;padding:12px 13px;cursor:pointer;overflow:hidden}
+  .strcard:hover{border-color:var(--accent)}
+  .strcard .rk{position:absolute;top:10px;right:12px;font-size:11px;color:var(--text-muted);font-weight:700}
+  .strcard .ccy{font-size:17px;font-weight:800;color:var(--text);letter-spacing:.01em}
+  .strcard .sc{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:4px;line-height:1.1}
+  .strcard .sc.up{color:var(--up)}.strcard .sc.dn{color:var(--dn)}.strcard .sc.flat{color:var(--text-muted)}
+  .strcard .u{font-size:11px;color:var(--text-muted);font-weight:600;margin-left:3px}
+  .strcard .sbar{position:absolute;left:0;bottom:0;height:3px}
+  .strcard .sbar.up{background:var(--up)}.strcard .sbar.dn{background:var(--dn)}
+  .strchartwrap{position:relative;width:100%;background:var(--flow-bg);border:1px solid var(--border);border-radius:12px;padding:10px 6px 4px;margin:4px 0 6px}
+  .strchartwrap svg{display:block;width:100%;height:300px}
+  .strlegend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--text-muted);margin:4px 4px 0}
+  .strlegend .k{display:inline-flex;align-items:center;gap:5px}
+  .strlegend .sw{width:14px;height:3px;border-radius:2px;display:inline-block}
+  .strctrl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 2px;font-size:12px;color:var(--text-muted)}
+  .strctrl .pos{font-variant-numeric:tabular-nums}
+  .strsort{cursor:pointer;user-select:none}.strsort .ar{color:var(--accent);font-weight:800}
+  .strnote{font-size:11.5px;color:var(--text-muted);font-style:italic;margin:6px 2px 0}
 </style>
 </head>
 <body>
@@ -267,6 +296,7 @@
       <button data-view="single">Single</button>
       <button data-view="compare">8-Index Compare</button>
       <button data-view="performance" title="Performance of pairs that qualified for the alert — tracked from first trigger until the direction flips">Pair Performance</button>
+      <button data-view="strength" title="Price-only currency strength over the most recent K price events (not a time window) — research, UNVALIDATED">Price Strength</button>
       <button data-view="participation" title="Sum of gap-since-setup across qualifying pairs — market participation breadth">Participation</button>
     </span>
     <span class="seg" id="chartSeg" title="Switch between Renko bricks and normal candlesticks">
