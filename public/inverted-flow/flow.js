@@ -540,7 +540,7 @@
       +'<div class="cmpMeta">each pair that qualified for the alert, from its <b>first trigger</b> until the <b>direction flips</b> · move = the pair’s own price in the trade direction since the trigger · through '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+(S.asOf?' <b>(replay)</b>':' (live)')+'</div>';
     host.appendChild(head);
     var wrap=document.createElement('div'); wrap.className='pairrank';
-    if(!rows.length){ var hid=(d.meta&&d.meta.hiddenAdverse)||0; var msg=hid>0?('All '+hid+' tracked pair'+(hid===1?' is':'s are')+' currently below the trigger (negative pips) and hidden — they’ll reappear here when they turn positive.'):'No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.'; wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">'+msg+'</div>'; host.appendChild(wrap); return; }
+    if(!rows.length){ var msg='No pair is currently being tracked — none has qualified for the alert in its current direction, or every qualifying setup’s direction has since flipped.'; wrap.innerHTML='<h3>Tracked pairs</h3><div class="sub">'+msg+'</div>'; host.appendChild(wrap); return; }
     var maxQ=0, nH4=0; rows.forEach(function(r){ var a=Math.abs(r.h4Struct!=null?r.h4Struct:0); if(a>maxQ)maxQ=a; if(r.h4NowAligned)nH4++; }); if(maxQ<=0)maxQ=1;
     var H4N=(d.meta&&d.meta.h4StructCandles)||5;
     // status → badge label + css class (strong/slowing/negative/positive)
