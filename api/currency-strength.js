@@ -22,6 +22,12 @@ const { getClient, cors } = require('./_db');
 const { resumeToCutoff } = require('../research/strength/checkpoint');
 const { rankCurrencies, pairScores, scoresAtEvent, CURRENCIES, PAIRS, M15_MS } = require('../research/strength/engine');
 const { STRENGTH_VERSION, DEFAULT_H, DEFAULT_K, clampH, clampK, STALE_MS } = require('../research/strength/config');
+const { loadM15Parallel, loadH1Parallel, loadH4Parallel } = require('../research/comparison/dbload');
+const { bosDir, aggregateH4, H4_MS, H1_MS } = require('../research/strength/bos');
+
+// Break-of-structure lookbacks per timeframe (candles before the latest completed one).
+const BOS_H4 = 2, BOS_H1 = 6, BOS_M15 = 24;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -64,6 +70,27 @@ module.exports = async function handler(req, res) {
     const ranked = scored ? rankCurrencies(scored).map((x, i) => ({ ccy: x.ccy, score: x.score, rank: i + 1 })) : null;
     const pairs = scored ? pairScores(scored) : null;
 
+    // Per-pair break of structure at the cutoff on three timeframes (H4 prior-2, H1 prior-6,
+    // M15 prior-24). Raw direction only — the view shows a badge only when it agrees with the
+    // pair's strength trend. Small recent windows loaded just for this; failures degrade to null.
+    if (pairs) {
+      const [m15r, h1r, h4r] = await Promise.all([
+        loadM15Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 4 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+        loadH1Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 8 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+        loadH4Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 18 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+      ]);
+      const bosByPair = {};
+      for (const p of PAIRS) {
+        const h4 = (h4r[p] && h4r[p].length >= 3) ? h4r[p] : aggregateH4(h1r[p] || []);
+        bosByPair[p] = {
+          h4: bosDir(h4, BOS_H4, H4_MS, cutoffMs, { fullH4: true }),
+          h1: bosDir(h1r[p] || [], BOS_H1, H1_MS, cutoffMs),
+          m15: bosDir(m15r[p] || [], BOS_M15, M15_MS, cutoffMs),
+        };
+      }
+      pairs.forEach((r) => { r.bos = bosByPair[r.pair] || { h4: null, h1: null, m15: null }; });
+    }
+
     // Event series for the chart (event-number axis). Capped to the most recent `maxEvents`.
     const evAll = r.events || [];
     const evStart = Math.max(0, evAll.length - maxEvents);
@@ -93,9 +120,10 @@ module.exports = async function handler(req, res) {
         nSnapshots: built.nSnapshots, nIncomplete: built.nIncomplete,
         loadedFromCheckpoint, resolution: 'M15', unit: 'price events',
         indexUnit: 'log-percentage points (pp)', eventWindow: K,
+        bos: { h4: BOS_H4, h1: BOS_H1, m15: BOS_M15 },
       },
       disclaimer:
-        'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
+        'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Per-pair break-of-structure badges (H4 over the prior ' + BOS_H4 + ', H1 over the prior ' + BOS_H1 + ', 15M over the prior ' + BOS_M15 + ' completed candles) show ONLY when the break direction matches the pair\'s strength trend. Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
     });
   } catch (e) {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });

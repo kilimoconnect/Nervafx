@@ -935,7 +935,7 @@
     var curN=strEventNoAt(d,cursorMs);
     var isTip=(cursorMs==null);
 
-    // ---- status / meta line ----
+    // ---- status / meta line (built now; appended under the pairs table) ----
     var meta=document.createElement('div'); meta.className='strmeta';
     var mh='<span class="pill '+(d.live?'live':'replay')+'">'+(d.live?'● Latest':'◷ Replay')+'</span>';
     if(!d.live&&d.requestedAsOfUtc) mh+='<span>selected <b>'+eatStamp(Date.parse(d.requestedAsOfUtc))+'</b></span>';
@@ -945,10 +945,11 @@
     if(d.referenceEvent) mh+='<span>ref <b>E'+d.referenceEvent.n+'</b> · '+eatStamp(d.referenceEvent.ms)+'</span>';
     if(d.stale) mh+='<span class="pill stale" title="The newest completed M15 snapshot is well behind the selected moment (weekend, closure or a stalled feed).">⚠ stale '+durStr(d.staleMs)+'</span>';
     if(d.gaps&&d.gaps.length) mh+='<span class="pill warm" title="Gaps in the synchronized M15 stream (weekends/closures) over the loaded window — reported, never filled.">'+d.gaps.length+' gap'+(d.gaps.length===1?'':'s')+'</span>';
-    meta.innerHTML=mh; host.appendChild(meta);
+    meta.innerHTML=mh;
 
     // ---- warm-up: not enough events to score yet ----
     if(!sc){
+      host.appendChild(meta);
       var wb=document.createElement('div'); wb.className='banner warn';
       wb.innerHTML= d.warmup ? ('Warming up — '+d.m+' of '+d.K+' price events recorded. Strength needs at least K+1 events (another <b>'+d.need+'</b> to go). No shorter reference depth is substituted.')
         : 'No strength available at this point (before enough price events existed here).';
@@ -956,6 +957,37 @@
       if(d.events&&d.events.length){ var cw0=document.createElement('div'); cw0.className='strchartwrap'; cw0.appendChild(strChart(d,curN)); host.appendChild(cw0); }
       strControls(d); return;
     }
+
+    // ---- 28-pair strengths table + in-trend BoS — MOVED TO THE TOP of the view ----
+    // BoS direction is computed server-side at the data cutoff; a badge shows only when that
+    // break agrees with the pair's strength trend at the current cursor.
+    var bosMap={}; (d.pairScores||[]).forEach(function(r){ bosMap[r.pair]=r.bos; });
+    var BT=(d.meta&&d.meta.bos)||{h4:2,h1:6,m15:24};
+    function bosBadges(pair,trendDir){ var b=bosMap[pair]; if(!b)return ''; var out='';
+      [['H4',b.h4],['H1',b.h1],['15m',b.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'" title="'+x[0]+' break of structure in the '+(trendDir==='up'?'up (buy)':'down (sell)')+' trend direction">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } });
+      return out; }
+    var rows=strPairRows(sc);
+    if(S.strSort==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);}); else rows.sort(function(a,b){return b.score-a.score;});
+    var pr=document.createElement('div'); pr.className='pairrank';
+    var arAbs=S.strSort==='abs'?'<span class="ar">▾</span>':'', arSig=S.strSort==='signed'?'<span class="ar">▾</span>':'';
+    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">Sₐ−B = S(base) − S(quote), pp · BoS shown only in-trend (H4 prior-'+BT.h4+' · H1 prior-'+BT.h1+' · 15m prior-'+BT.m15+') · sort:</span>'
+      +' <span class="flt strsort" data-sort="abs">|magnitude|'+arAbs+'</span>'
+      +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Base</th><th>Quote</th><th class="num">Strength (pp)</th><th>Structure (in-trend BoS)</th><th style="width:22%">&nbsp;</th></tr></thead><tbody>';
+    var pMax=0; rows.forEach(function(r){ if(Math.abs(r.score)>pMax)pMax=Math.abs(r.score); }); if(pMax<=0)pMax=1;
+    rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var w=Math.max(3,Math.round(Math.abs(r.score)/pMax*100)); var bb=bosBadges(r.pair,trendDir);
+      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
+        +'<td class="s">'+r.base+'</td><td class="w">'+r.quote+'</td>'
+        +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+strFmt(r.score)+'</td>'
+        +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td>'
+        +'<td><span class="bar" style="width:'+w+'%;background:'+(up?'var(--up)':'var(--dn)')+'"></span></td></tr>'; });
+    h+='</tbody></table>';
+    pr.innerHTML=h; host.appendChild(pr);
+    pr.querySelectorAll('.strsort').forEach(function(sp){ sp.addEventListener('click',function(){ S.strSort=sp.getAttribute('data-sort'); try{localStorage.setItem('nfx_str_sort',S.strSort);}catch(e){} renderStrength(); }); });
+    pr.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
+
+    // ---- status line (under the table) ----
+    host.appendChild(meta);
 
     // ---- 8 ranked currency cards ----
     var ranked=strRanked(sc), absMax=0; ranked.forEach(function(x){ if(Math.abs(x.score)>absMax)absMax=Math.abs(x.score); }); if(absMax<=0)absMax=1;
@@ -981,26 +1013,6 @@
 
     // ---- playback controls ----
     strControls(d);
-
-    // ---- sortable 28-pair table ----
-    var rows=strPairRows(sc);
-    if(S.strSort==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);}); else rows.sort(function(a,b){return b.score-a.score;});
-    var pr=document.createElement('div'); pr.className='pairrank';
-    var arAbs=S.strSort==='abs'?'<span class="ar">▾</span>':'', arSig=S.strSort==='signed'?'<span class="ar">▾</span>':'';
-    var h='<h3>All 28 pair strengths <span class="mut" style="font-weight:400">Sₐ−B = S(base) − S(quote), pp · sort:</span>'
-      +' <span class="flt strsort" data-sort="abs">|magnitude|'+arAbs+'</span>'
-      +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
-    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Base</th><th>Quote</th><th class="num">Strength (pp)</th><th style="width:34%">&nbsp;</th></tr></thead><tbody>';
-    var pMax=0; rows.forEach(function(r){ if(Math.abs(r.score)>pMax)pMax=Math.abs(r.score); }); if(pMax<=0)pMax=1;
-    rows.forEach(function(r,i){ var up=r.score>=0; var w=Math.max(3,Math.round(Math.abs(r.score)/pMax*100));
-      h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
-        +'<td class="s">'+r.base+'</td><td class="w">'+r.quote+'</td>'
-        +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+strFmt(r.score)+'</td>'
-        +'<td><span class="bar" style="width:'+w+'%;background:'+(up?'var(--up)':'var(--dn)')+'"></span></td></tr>'; });
-    h+='</tbody></table>';
-    pr.innerHTML=h; host.appendChild(pr);
-    pr.querySelectorAll('.strsort').forEach(function(sp){ sp.addEventListener('click',function(){ S.strSort=sp.getAttribute('data-sort'); try{localStorage.setItem('nfx_str_sort',S.strSort);}catch(e){} renderStrength(); }); });
-    pr.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
 
     // ---- disclaimer ----
     var dc=document.createElement('div'); dc.className='strnote'; dc.textContent=d.disclaimer||''; host.appendChild(dc);
