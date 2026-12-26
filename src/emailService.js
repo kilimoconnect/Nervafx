@@ -1658,6 +1658,15 @@ function perfTopEmail(data) {
     const a = r.leanUp ? '▲' : '▼';
     return `<span style="display:inline-block;white-space:nowrap;color:${c};border:1px dashed #64748b;border-radius:4px;padding:1px 7px;font-size:10px;font-weight:600;margin-left:8px" title="info only, not a gate">H1 BoS ${a}</span>`;
   };
+  // DAILY candle buy/sell — the current (forming) EAT-day candle (since 00:00 EAT) is in the trade
+  // direction. Shown ONLY when aligned with the lean. Badge only, NEVER a gate. Solid border so the
+  // highest timeframe reads a touch stronger than the H1/15M notes.
+  const d1Badge = (r) => {
+    if (!r.d1Aligned) return '';
+    const c = r.leanUp ? '#22c55e' : '#ef4444';
+    const t = r.leanUp ? '▲ BUY' : '▼ SELL';
+    return `<span style="display:inline-block;white-space:nowrap;color:${c};border:1px solid ${c};border-radius:4px;padding:1px 7px;font-size:10px;font-weight:800;margin-left:8px" title="daily candle since 00:00 EAT, in the trade direction — info only">D1 ${t}</span>`;
+  };
   // Per-pair momentum status — mirrors the page (⚡ Strong · ↘ Slowing · ✕ Against · • Positive).
   const statusPill = (s) => {
     const map = {
@@ -1714,7 +1723,7 @@ function perfTopEmail(data) {
       </div>
       <div style="font-size:12px;color:#94a3b8;margin-top:3px">${r.strong || ''} buy ▸ ${r.weak || ''} sell${elapsed ? ` <span style="color:#475569">·</span> <span style="color:#cbd5e1">${elapsed} elapsed</span>` : ''}</div>
       <div style="margin-top:7px;line-height:2.1">
-        <span style="color:#e2e8f0;font-size:12px;font-weight:700">net ${net}</span>${bricks}${statusPill(r.status)}${badge(r)}${h1Badge(r)}${m15Badge(r)}
+        <span style="color:#e2e8f0;font-size:12px;font-weight:700">net ${net}</span>${bricks}${statusPill(r.status)}${d1Badge(r)}${badge(r)}${h1Badge(r)}${m15Badge(r)}
       </div>
       ${pipsLine}
     </div>`;

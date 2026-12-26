@@ -41,7 +41,7 @@ const { calibrateSteps, stepFromRange, pairDailyRangeFromBuilt } = require('../r
 const { currencySpeed, speedView, attachPairSpeed } = require('../research/flow/speed');
 const { flowRankScore } = require('../research/flow/flowRank');
 const { directionShift, shiftAgreesWithPp } = require('../research/flow/directionShift');
-const { dailyBos, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
+const { dailyBos, dailyCandles, currentDayBreakH1, currentWeekBreakH4, dailyBosBars } = require('../research/flow/dailyBos');
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -957,6 +957,12 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         const h4all = (cd.h4ByPair[r.pair] || []).filter((b) => (b.openMs + H4_MS) <= cd.cutoffMs);
         const h4done = (r.triggerMs != null) ? h4all.filter((b) => (b.openMs + H4_MS) > r.triggerMs) : h4all;
         const h4s = h4StructureScore(h4done, r.leanUp, { minCandles: H4_STRUCT_MIN });
+        // DAILY candle buy/sell: the direction of the CURRENT (forming) EAT-day candle (open at 00:00 EAT
+        // today → latest close). up = BUY, down = SELL. Shown ONLY when it agrees with the pair's lean.
+        const dcs = dailyCandles(cd.byPair[r.pair], cd.cutoffMs, M15_MS);
+        const d1c = dcs.length ? dcs[dcs.length - 1] : null;       // latest EAT-day candle
+        const d1Cur = (d1c && d1c.forming) ? d1c : null;           // current (forming) EAT day only
+        const d1Dir = d1Cur ? (d1Cur.close > d1Cur.open ? 'up' : (d1Cur.close < d1Cur.open ? 'down' : null)) : null;
         return ({
         pair: r.pair, dir: r.dir, leanUp: r.leanUp, strong: r.strong, weak: r.weak,
         triggerUtc: iso(r.triggerMs), entryPrice: r.entryPrice, nowPrice: r.nowPrice,
@@ -977,6 +983,7 @@ async function computePerformanceData(sb, q, asOfMs, mode) {
         h4Now: r.h4Now, h4NowAligned: r.h4NowAligned, lastCloseInTrend: r.lastCloseInTrend,
         m15Bos: m15d, m15BosAligned: (m15d != null && m15d === r.dir),
         h1Bos: h1d, h1BosAligned: (h1d != null && h1d === r.dir),
+        d1Dir, d1Aligned: (d1Dir != null && d1Dir === r.dir),
         tier: bosTierOf(r.h4NowAligned, (h1d != null && h1d === r.dir), (m15d != null && m15d === r.dir)),
         leanStep: (pairLeanSteps[r.pair] != null) ? Math.round(pairLeanSteps[r.pair] * 1e4) / 1e4 : null,
         h4Struct: h4s ? h4s.score : null, h4StructAligned: h4s ? h4s.aligned : null,
