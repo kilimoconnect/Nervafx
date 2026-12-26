@@ -104,8 +104,11 @@ async function resumeToCutoff(sb, { h, K, cutoffMs, stride = DEFAULT_STRIDE }) {
   const toPersist = [];
   for (const cp of (res.checkpoints || [])) toPersist.push({ snapshotMs: cp.snapshotMs, state: cp.state, rowCount: baseCount + countRowsCloseLE(candlesByPair, cp.snapshotMs) });
   if (res.lastMs != null) toPersist.push({ snapshotMs: res.lastMs, state: res.finalState, rowCount: baseCount + countRowsCloseLE(candlesByPair, res.lastMs) });
-  // Fire-and-forget; never block the response on the cache write.
-  persist(sb, { h, K }, toPersist).catch(() => {});
+  // AWAIT the cache write — on serverless the function can be frozen the moment the response is
+  // sent, so a fire-and-forget upsert may never land. persist() is internally best-effort (it
+  // swallows its own errors), so awaiting never fails the request but guarantees the ladder is
+  // saved before we return — avoiding repeated full cold builds under concurrent first-hits.
+  await persist(sb, { h, K }, toPersist);
 
   return { res, built, loadedFromCheckpoint: !!latest };
 }
