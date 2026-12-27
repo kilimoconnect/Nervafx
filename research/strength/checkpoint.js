@@ -23,7 +23,7 @@ const { STRENGTH_VERSION, PAIRS, M15_MS } = require('./config');
 
 const TABLE = 'strength_checkpoints';
 const iso = (ms) => new Date(ms).toISOString();
-const DEFAULT_STRIDE = 2000;      // ~every 2000 synchronized snapshots (≈ a few weeks) → a ladder rung
+const DEFAULT_STRIDE = 500;       // a ladder rung every ~500 synchronized snapshots (≈ a trading week)
 const CANDIDATES = 6;             // how many recent checkpoints to try validating before a cold rebuild
 
 /** In-memory tally of candles whose CLOSE (openMs + M15) ≤ ms, across the loaded pairs. */
@@ -101,9 +101,13 @@ async function resumeToCutoff(sb, { h, K, cutoffMs, stride = DEFAULT_STRIDE }) {
   // Row-count base for data_version: rows with close ≤ the parent checkpoint (0 on cold build).
   const base = latest ? (await dbRowCount(sb, latest.snapshotMs)) : 0;
   const baseCount = base == null ? 0 : base;
+  // Persist ONLY the stride rungs (deterministic snapshot_ms at fixed boundaries) — never the
+  // live tip. Writing the exact tip would (a) grow the table one row per distinct latest-close,
+  // and (b) make the next request resume from a checkpoint equal to the cutoff, i.e. with zero
+  // new candles to replay and so an empty chart tail. Resuming from the newest rung instead
+  // always replays a real window (≤ stride snapshots), giving a rich, causal tail.
   const toPersist = [];
   for (const cp of (res.checkpoints || [])) toPersist.push({ snapshotMs: cp.snapshotMs, state: cp.state, rowCount: baseCount + countRowsCloseLE(candlesByPair, cp.snapshotMs) });
-  if (res.lastMs != null) toPersist.push({ snapshotMs: res.lastMs, state: res.finalState, rowCount: baseCount + countRowsCloseLE(candlesByPair, res.lastMs) });
   // AWAIT the cache write — on serverless the function can be frozen the moment the response is
   // sent, so a fire-and-forget upsert may never land. persist() is internally best-effort (it
   // swallows its own errors), so awaiting never fails the request but guarantees the ladder is

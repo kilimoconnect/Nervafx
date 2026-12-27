@@ -25,8 +25,11 @@
 const { CURRENCIES, PAIRS, legsFor, pairFor, M15_MS } = require('../comparison/config');
 
 // Algorithm version — part of a checkpoint's identity. Bump when the engine's numerical
-// behaviour changes so stale checkpoints are never resumed into a new engine.
-const STRENGTH_VERSION = 'strength-1.0.0';
+// behaviour changes, or the checkpoint ladder's shape changes, so stale checkpoints are never
+// resumed into a new engine.
+//   1.0.1 — resume from stride rungs only (never the exact tip); seed the resumed history with
+//           the checkpoint snapshot so live/replay always return a non-empty, rich chart tail.
+const STRENGTH_VERSION = 'strength-1.0.1';
 
 // Index normalization: 100/8 per the eight-currency zero-sum construction.
 const INDEX_SCALE = 100 / 8;

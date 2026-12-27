@@ -148,6 +148,10 @@ function process(snapshots, opts) {
     m, nSnapshots: nSnap, firstMs, lastMs: atMs,
   });
 
+  // On resume, seed the series with the checkpoint's own last snapshot so the returned history
+  // (and the chart/tail built from it) is never empty when few or no new snapshots follow.
+  if (rs && rs.lastPrices != null && rs.lastMs != null) history.push({ ms: rs.lastMs, idx: cloneIdx(indices), eventNo: m });
+
   for (let i = 0; i < snapshots.length; i++) {
     const s = snapshots[i];
     if (lastPrices == null) {
