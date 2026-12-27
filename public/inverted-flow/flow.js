@@ -605,7 +605,7 @@
     function sPct(r,up){ if(r.structComp==null)return '<span class="mut" style="opacity:.45">—</span>'; var pct=Math.round(r.structComp*100); var col=up?'var(--up)':'var(--dn)';
       var p=r.structParts||{}; var tip='15M structure in the '+(up?'buy':'sell')+' direction = '+pct+'% over '+(r.structN||0)+' candles'+(r.dirStartUtc?(' since '+eatStamp(Date.parse(r.dirStartUtc))):'')+' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · dir '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
       return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:5px"><b style="color:'+col+'">'+pct+'%</b><span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
-    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">top 10 · rank = 50% gap + 50% 15M structure · in-trend BoS</span></h3>';
+    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">top 10 · rank = 50% gap + 50% 15M structure · in-trend BoS</span>'+gapTrendBadge(srows.map(function(r){return r.gapChgPct;}))+'</h3>';
     if(str.available===false){ rh+='<div class="sub">Unavailable: '+esc(str.reason||'no data')+'</div>'; }
     else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
     else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
@@ -1003,6 +1003,13 @@
   function strPairRows(sc){ return PAIRS.map(function(p){var ab=p.split('_');return {pair:p,base:ab[0],quote:ab[1],score:sc[ab[0]]-sc[ab[1]]};}); }
   function strFmt(v){ return (v>=0?'+':'')+v.toFixed(3); }
   function fPart(v){ if(v==null)return '—'; return (v>=0?'+':'')+Number(v).toFixed(2); }
+  // Badge shown when MORE THAN 69% of the displayed top-10 pairs have a widening (increasing)
+  // Gap Δ1h. `pcts` = the gapChgPct of each displayed row (null = no value, counts as not-increasing).
+  var GAP_TREND_THRESH=0.69;
+  function gapTrendBadge(pcts){ var n=pcts.length; if(!n)return '';
+    var inc=pcts.filter(function(p){return p!=null && p>0;}).length; var frac=inc/n;
+    if(frac<=GAP_TREND_THRESH) return '';
+    return ' <span class="trendbadge up" title="More than '+Math.round(GAP_TREND_THRESH*100)+'% of the top 10 pairs have a widening gap (Gap Δ1h increasing) over the last hour">▲ '+inc+'/'+n+' gaps widening · '+Math.round(frac*100)+'%</span>'; }
 
   // Strength (score, pp) vs PRICE-EVENT NUMBER — one line per currency; a marker at the cursor event.
   function strChart(d,curN){
@@ -1094,7 +1101,8 @@
     var h='<h3>Pair strengths <span class="mut" style="font-weight:400">top 10 of '+totalRows+' · rank = '+Math.round(RK.gapWeight*100)+'% gap + '+Math.round(RK.structWeight*100)+'% 15M structure (since direction flip, ≤'+RK.structWindowDays+'d) · BoS shown only in-trend · sort:</span>'
       +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
       +' <span class="flt strsort" data-sort="abs">|gap|'+arAbs+'</span>'
-      +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
+      +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span>'
+      +gapTrendBadge(rows.map(function(r){return gcMap[r.pair];}))+'</h3>';
     h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th><th class="num" title="Change in the gap magnitude over the last hour — presentation only, not used in ranking">Gap Δ1h</th><th>15M struct</th><th>In-trend BoS</th><th style="width:20%">Rank</th></tr></thead><tbody>';
     var rMax=0; rows.forEach(function(r){ var v=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); if(v>rMax)rMax=v; }); if(rMax<=0)rMax=1;
     rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var rv=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); var w=Math.max(3,Math.round(rv/rMax*100)); var bb=bosBadges(r.pair,trendDir);
