@@ -577,17 +577,26 @@
     if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
     else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
     else {
-      lh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Dir</th><th class="num">Move&nbsp;%</th><th class="num">Pips</th></tr></thead><tbody>';
+      // In-trend BoS chips for a Pair-Performance row — shown ONLY when the break is aligned with the
+      // setup's lean (same as the Pair Performance tab). H4 BoS now, H1 (6-candle) and 15M (24-candle).
+      var perfBos=function(r){ var out=''; var dir=r.leanUp?'up':'dn', ar=r.leanUp?'▲':'▼';
+        if(r.h4NowAligned) out+='<span class="sbos '+dir+'" title="H4 break of structure in the trade direction">H4 '+ar+'</span>';
+        if(r.h1Bos && r.h1BosAligned) out+='<span class="sbos '+dir+'" title="H1 break of structure (6-candle range) in the trade direction">H1 '+ar+'</span>';
+        if(r.m15Bos && r.m15BosAligned) out+='<span class="sbos '+dir+'" title="15M break of structure (24-candle swing) in the trade direction">15m '+ar+'</span>';
+        return out; };
+      lh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Dir</th><th class="num">Move&nbsp;%</th><th class="num">Pips</th><th>In-trend BoS</th></tr></thead><tbody>';
       pTop.forEach(function(r,i){
         var disp=r.pair.replace('_','/');
         var up=!!r.leanUp;
         var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
         var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
         var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
+        var bb=perfBos(r);
         lh+='<tr data-pair="'+r.pair+'"'+(matched[r.pair]?' class="matchrow"':'')+'><td class="num">'+(i+1)+'</td><td class="pair">'+disp+(matched[r.pair]?' <span class="matchdot" title="Also in Price Strength with the same direction">★</span>':'')+'</td>'
           +'<td><span class="lstag '+(up?'up':'dn')+'">'+(up?'LONG':'SHORT')+'</span></td>'
           +'<td class="num" style="color:'+col+';font-weight:700">'+pct+'</td>'
-          +'<td class="num" style="color:'+col+'">'+pips+'</td></tr>';
+          +'<td class="num" style="color:'+col+'">'+pips+'</td>'
+          +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td></tr>';
       });
       lh+='</tbody></table>';
     }
