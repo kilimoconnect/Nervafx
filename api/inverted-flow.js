@@ -64,12 +64,14 @@ function structureDir(candles) {
   return 'mixed';
 }
 
-// H1 break of structure over the PRIOR 2 H1 candles: the latest completed H1 close breaks above the
-// max high / below the min low of the two preceding H1 candles. Returns 'up' | 'down' | null. The same
-// rule is reused on H4 bars (aggregated from H1) for the H4 BoS source. H4 is required to qualify; H1
-// only rides along with H4 (ranking.js bosSources), so an H1-only break never counts as a BoS.
-const BOS_H1_PRIOR = 2;
-function bosDirH1Prior2(candles) {
+// H1 break of structure over the PRIOR 6 H1 candles: the latest completed H1 close breaks above the
+// max high / below the min low of the six preceding H1 candles. Returns 'up' | 'down' | null. (The
+// H4 BoS uses its own prior-2 rule on full H4 bars — see h4BosFullContig.) For the pair badge/alert
+// H4 is still required to qualify; H1 only rides along with H4 (ranking.js bosSources), so an H1-only
+// break never counts there — but the H1 range rule itself now matches the prior-6 rule used by the
+// Price Strength / Side-by-Side / Pair Performance views.
+const BOS_H1_PRIOR = 6;
+function bosDirH1(candles) {
   if (!candles || candles.length < BOS_H1_PRIOR + 1) return null;
   const sorted = candles.slice().sort((a, b) => ((a.openMs != null ? a.openMs : Date.parse(a.time)) - (b.openMs != null ? b.openMs : Date.parse(b.time))));
   const n = sorted.length;
@@ -152,21 +154,22 @@ function h4BreaksFullContig(fullBars) {
 
 // Per-timeline-bar BoS direction for one pair, aligned to the synchronized index timeline (ms =
 // M15 completion times). For each bar it reports { h1, h4 } — the H1 BoS (the latest H1 completed by
-// that bar breaking its prior-2 range) and the H4 BoS (the same prior-2 rule on H4 bars aggregated
+// that bar breaking its prior-6 range) and the H4 BoS (its own prior-2 rule on H4 bars aggregated
 // from H1). Used to BoS-boost the participation series across history.
+const BAR_BOS_H1_PRIOR = 6;
 function bosBarsForPair(h1, h4, timelineMs) {
   const N = timelineMs.length, out = new Array(N).fill(null);
   const H1_MS = 3600000;
-  // per-candle prior-2 break dir for a sorted candle array.
-  const prior2Breaks = (a) => a.map((c, i, arr) => {
-    if (i < 2) return null;
-    const pr = arr.slice(i - 2, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
+  // per-candle break dir over the previous `n` candles for a sorted candle array.
+  const priorBreaks = (a, n) => a.map((c, i, arr) => {
+    if (i < n) return null;
+    const pr = arr.slice(i - n, i), hi = Math.max(...pr.map((x) => +x.high)), lo = Math.min(...pr.map((x) => +x.low)), cl = +c.close;
     if (!isFinite(cl) || !isFinite(hi) || !isFinite(lo)) return null;
     return cl > hi ? 'up' : cl < lo ? 'down' : null;
   });
-  // H1: per-candle prior-2 break dir, walked forward by completion time.
+  // H1: per-candle prior-6 break dir, walked forward by completion time.
   const s1 = (h1 || []).slice().sort((a, b) => a.openMs - b.openMs);
-  const brkH1 = prior2Breaks(s1);
+  const brkH1 = priorBreaks(s1, BAR_BOS_H1_PRIOR);
   // H4: only FULL, CONTIGUOUS candles count — drop the weekend fragments and never break across the
   // weekend gap (walked forward by completion time over the full bars only).
   const s4 = (h4 || []).filter(isFullH4).slice().sort((a, b) => a.openMs - b.openMs);
@@ -204,11 +207,11 @@ function m15BosLast24(candles, cutoffMs, lookback) {
   return rangeBosLast(candles, cutoffMs, lookback || 24, M15_MS);
 }
 
-// Break-of-structure on a currency index using the SAME H1 prior-2 rule the pairs and the email alert
+// Break-of-structure on a currency index using the SAME H1 prior-6 rule the pairs and the email alert
 // use, so a currency's ⚡ BoS badge means exactly what a pair's does. The index has no native OHLC, so
 // H1 "candles" are built from the M15 basket snapshots bucketed to fixed UTC hour boundaries (OHLC from
 // the snapshot values in the hour); only hours fully completed by the cutoff count. The latest completed
-// H1 close then breaks (or not) its prior-2 H1 range via bosDirH1Prior2.
+// H1 close then breaks (or not) its prior-6 H1 range via bosDirH1.
 const IDX_H1_MS = 3600000;
 function indexH1Bars(observations, cutoffMs) {
   const buckets = new Map();
@@ -224,7 +227,7 @@ function indexH1Bars(observations, cutoffMs) {
     .sort((a, b) => a.openMs - b.openMs);
 }
 function bosDirIndexH1(observations, cutoffMs) {
-  return bosDirH1Prior2(indexH1Bars(observations, cutoffMs));
+  return bosDirH1(indexH1Bars(observations, cutoffMs));
 }
 
 // Per-currency 1-hour trend extension, in LOG BPS (same unit and threshold as the pair gap momentum):
@@ -609,11 +612,11 @@ async function computeCompareData(sb, q, asOfMs) {
   const H1_MS = 3600000, M5_MS = 300000;
   // current candlestick structure per pair from recent M5 closes up to the cutoff (EMA20 vs EMA50)
   const m5by = await loadM5Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 2 * DAY_MS), toIso: iso(cutoffMs) }, 8);
-  // H1 candles for the H1/prior-2 BoS AND for deriving H4 bars (the store has no H4). Loaded across the
+  // H1 candles for the H1/prior-6 BoS AND for deriving H4 bars (the store has no H4). Loaded across the
   // full lookback (not just the last few days) so the participation BoS-boost is consistent for every
   // bar in the display window, not only recent ones. The current-value BoS still reads the latest
   // completed candles, unchanged by the extra history.
-  const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs - 2 * H1_MS), toIso: iso(cutoffMs) }, 8);
+  const h1by = await loadH1Parallel(sb, PAIRS, { fromIso: iso(fromMs - 7 * H1_MS), toIso: iso(cutoffMs) }, 8);
   // H4: prefer REAL OANDA H4 candles (timeframe='H4', aligned to the 5pm NY close — what OANDA charts show).
   // Fall back to aggregating H4 from H1 per pair when none are stored yet (before/during backfill). Real H4
   // bars carry no `count` (they are already complete 4-hour candles) and are treated as full by the BoS.
@@ -625,12 +628,13 @@ async function computeCompareData(sb, q, asOfMs) {
   // is 16:45→17:00). Without this, replay would pull in the candle that OPENS at the selected time
   // (ending in the future) — a look-ahead that reads the wrong, not-yet-closed candle.
   const doneBy = (arr, intMs) => (arr || []).filter((c) => (c.openMs + intMs) <= cutoffMs);
-  // BoS from the pair's own candles, both on the prior-2 range rule: H1 (latest closed H1 close breaks
-  // its prior-2 range) and H4 (the same rule on H4 bars aggregated from H1). Either source counts; kept
-  // SEPARATE per timeframe so the badge/alert can name which fired.
+  // BoS from the pair's own candles: H1 on the prior-6 range rule (latest closed H1 close breaks the
+  // high/low range of the previous 6 H1 candles) and H4 on its own prior-2 full-bar rule (on H4 bars
+  // aggregated from H1). Either source counts; kept SEPARATE per timeframe so the badge/alert can name
+  // which fired.
   PAIRS.forEach((p) => {
     const d = structureDir(doneBy(m5by[p], M5_MS)); if (d) structures[p] = d;
-    const h1Bos = bosDirH1Prior2(doneBy(h1by[p], H1_MS));
+    const h1Bos = bosDirH1(doneBy(h1by[p], H1_MS));
     const h4Bos = h4BosFullContig(doneBy(h4by[p], H4_MS));
     if (h1Bos || h4Bos) bos[p] = { h1: h1Bos || null, h4: h4Bos || null };
   });
@@ -1121,7 +1125,7 @@ module.exports = async function handler(req, res) {
         meta: { kind: 'index', steps: cd.steps, stepMode: cd.stepOverride != null ? 'override' : 'dynamic', step: (cd.steps && cd.steps.USD) || null, calibration: cd.calibration, unit: 'constituent basket snapshots', valueLabel: '% from baseline (pp)', resolution: 'M15', lookbackDays: COMPARE_LOOKBACK_DAYS },
         coverage: coverageForIndex(cd.built), ranking: cd.ranking, panels: cd.panels, structures: cd.structures, bos: cd.bos, formingDirs: cd.formingDirs, pairRows: cd.pairRowsGated,
         pairSpeed: cd.pairSpeed, speedParams: cd.speedParams, directionShifts: cd.directionShifts,
-        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Each currency\'s brick step is calibrated daily from its own trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp), so a volatile currency no longer flips bricks more often than a calm one. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-2 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
+        disclaimer: 'Zero-sum 1/8 currency indices on M15 basket snapshots, Renko continuous over a fixed ' + COMPARE_LOOKBACK_DAYS + '-day lookback (carries across midnight & weekends; same cutoff → same bricks), UNVALIDATED. Each currency\'s brick step is calibrated daily from its own trailing ' + INDEX_CALIBRATION.lookbackDays + '-day volatility (target ≈ ' + INDEX_CALIBRATION.targetBricksPerDay + ' bricks/day, floor ' + INDEX_CALIBRATION.floorPp + 'pp), so a volatile currency no longer flips bricks more often than a calm one. Pairs are ranked by the SIGNED GAP since each opposing-currency setup began: Gap = (green now − green at setup start) − (red now − red at setup start), pp. A setup is active while the two currencies\' current Renko bricks point opposite ways (green = buy, red = sell); the forming brick follows the confirmed Renko direction, so a sub-reversal pullback does not end a setup — only a real reversal (a new confirmed brick) does. Pair "candle structure" (EMA20 vs EMA50 on M5) and the "BoS" badge are overlays; a BoS counts in the lean direction from the H1 (latest H1 close beyond its prior-6 range), optionally confirmed on the H4 (latest H4 bar, aggregated from H1, beyond its prior-2 range) — H1 is required, an H4-only break does not count. The badge names which fired (H1, or H1+H4). Each panel keeps its own activity axis. No orders.',
       });
     }
 
@@ -1254,3 +1258,5 @@ module.exports.aggregateH4 = aggregateH4;
 module.exports.h4BosFullContig = h4BosFullContig;
 module.exports.h4BreaksFullContig = h4BreaksFullContig;
 module.exports.bosTierOf = bosTierOf;
+module.exports.bosDirH1 = bosDirH1;
+module.exports.bosBarsForPair = bosBarsForPair;
