@@ -597,6 +597,10 @@
     else srows.sort(function(a,b){return (b.rankScore||0)-(a.rankScore||0);});
     function badges(bos,trendDir){ if(!bos)return ''; var out='';
       [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
+    function sGapChg(r){ if(r.gapChgPct==null)return '<span class="mut" style="opacity:.45">—</span>';
+      var up=r.gapChgPct>=0, col=up?'var(--up)':'var(--dn)';
+      var tip='Gap '+(up?'widened':'narrowed')+' '+Math.abs(r.gapChgPct).toFixed(0)+'% over the last hour'+(r.gap1h!=null?(' (was '+(r.gap1h>=0?'+':'')+Number(r.gap1h).toFixed(3)+' pp)'):'');
+      return '<span title="'+tip+'" style="color:'+col+';font-weight:700;font-size:11px;white-space:nowrap">'+(up?'▲ +':'▼ ')+r.gapChgPct.toFixed(0)+'%</span>'; }
     function sPct(r,up){ if(r.structComp==null)return '<span class="mut" style="opacity:.45">—</span>'; var pct=Math.round(r.structComp*100); var col=up?'var(--up)':'var(--dn)';
       var p=r.structParts||{}; var tip='15M structure in the '+(up?'buy':'sell')+' direction = '+pct+'% over '+(r.structN||0)+' candles'+(r.dirStartUtc?(' since '+eatStamp(Date.parse(r.dirStartUtc))):'')+' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · dir '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
       return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:5px"><b style="color:'+col+'">'+pct+'%</b><span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
@@ -605,10 +609,11 @@
     else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
     else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
     else {
-      rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th>15M struct</th><th>BoS</th></tr></thead><tbody>';
+      rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th class="num" title="Change in the gap magnitude over the last hour — presentation only">Gap&nbsp;Δ1h</th><th>15M struct</th><th>BoS</th></tr></thead><tbody>';
       srows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var bb=badges(r.bos,trendDir);
         rh+='<tr data-pair="'+r.pair+'"'+(matched[r.pair]?' class="matchrow"':'')+'><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+(matched[r.pair]?' <span class="matchdot" title="Also in Pair Performance with the same direction">★</span>':'')+'</td>'
           +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+(up?'+':'')+Number(r.score).toFixed(3)+'</td>'
+          +'<td class="num">'+sGapChg(r)+'</td>'
           +'<td>'+sPct(r,up)+'</td>'
           +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td></tr>';
       });
@@ -1056,8 +1061,8 @@
     // ---- 28-pair strengths table + in-trend BoS — MOVED TO THE TOP of the view ----
     // BoS direction is computed server-side at the data cutoff; a badge shows only when that
     // break agrees with the pair's strength trend at the current cursor.
-    var bosMap={},rsMap={},scMap={},rawMap={},dsMap={},nMap={},partMap={};
-    (d.pairScores||[]).forEach(function(r){ bosMap[r.pair]=r.bos; rsMap[r.pair]=r.rankScore; scMap[r.pair]=r.structComp; rawMap[r.pair]=r.structScore; dsMap[r.pair]=r.dirStartMs; nMap[r.pair]=r.structN; partMap[r.pair]=r.structParts; });
+    var bosMap={},rsMap={},scMap={},rawMap={},dsMap={},nMap={},partMap={},gcMap={},g1Map={},g1uMap={};
+    (d.pairScores||[]).forEach(function(r){ bosMap[r.pair]=r.bos; rsMap[r.pair]=r.rankScore; scMap[r.pair]=r.structComp; rawMap[r.pair]=r.structScore; dsMap[r.pair]=r.dirStartMs; nMap[r.pair]=r.structN; partMap[r.pair]=r.structParts; gcMap[r.pair]=r.gapChgPct; g1Map[r.pair]=r.gap1h; g1uMap[r.pair]=r.gap1hUtc; });
     var BT=(d.meta&&d.meta.bos)||{h4:2,h1:6,m15:24};
     var RK=(d.meta&&d.meta.rank)||{gapWeight:0.5,structWeight:0.5,structWindowDays:21};
     var hasRank=(d.pairScores||[]).some(function(r){return r.rankScore!=null;});
@@ -1072,6 +1077,10 @@
       var col=up?'var(--up)':'var(--dn)';
       return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:6px"><b style="color:'+col+'">'+pct+'%</b>'
         +'<span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
+    function gapChgCell(pair){ var pc=gcMap[pair]; if(pc==null)return '<span class="mut" style="opacity:.45">—</span>';
+      var up=pc>=0, col=up?'var(--up)':'var(--dn)', g1=g1Map[pair];
+      var tip='Gap '+(up?'widened':'narrowed')+' '+Math.abs(pc).toFixed(0)+'% over the last hour'+(g1!=null?(' (was '+strFmt(g1)+' pp'+(g1uMap[pair]?' at '+eatStamp(Date.parse(g1uMap[pair])):'')+')'):'');
+      return '<span title="'+tip+'" style="color:'+col+';font-weight:700;font-size:11px;white-space:nowrap">'+(up?'▲ +':'▼ ')+pc.toFixed(0)+'%</span>'; }
     var rows=strPairRows(sc);
     // Primary ranking = 50% currency gap + 50% 15M candle structure (server-computed rankScore).
     var sortMode=(S.strSort==='abs'||S.strSort==='signed')?S.strSort:(hasRank?'blend':'abs');
@@ -1084,11 +1093,12 @@
       +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
       +' <span class="flt strsort" data-sort="abs">|gap|'+arAbs+'</span>'
       +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
-    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th><th>15M struct</th><th>In-trend BoS</th><th style="width:20%">Rank</th></tr></thead><tbody>';
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th><th class="num" title="Change in the gap magnitude over the last hour — presentation only, not used in ranking">Gap Δ1h</th><th>15M struct</th><th>In-trend BoS</th><th style="width:20%">Rank</th></tr></thead><tbody>';
     var rMax=0; rows.forEach(function(r){ var v=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); if(v>rMax)rMax=v; }); if(rMax<=0)rMax=1;
     rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var rv=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); var w=Math.max(3,Math.round(rv/rMax*100)); var bb=bosBadges(r.pair,trendDir);
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
         +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+strFmt(r.score)+'</td>'
+        +'<td class="num">'+gapChgCell(r.pair)+'</td>'
         +'<td>'+structCell(r.pair,up)+'</td>'
         +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td>'
         +'<td><span class="bar" style="width:'+w+'%;background:'+(up?'var(--up)':'var(--dn)')+'"></span></td></tr>'; });

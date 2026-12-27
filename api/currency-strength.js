@@ -20,7 +20,7 @@
 
 const { getClient, cors } = require('./_db');
 const { resumeToCutoff } = require('../research/strength/checkpoint');
-const { rankCurrencies, pairScores, scoresAtEvent, CURRENCIES, PAIRS, M15_MS } = require('../research/strength/engine');
+const { rankCurrencies, pairScores, scoresAtEvent, eventByNumber, CURRENCIES, PAIRS, M15_MS } = require('../research/strength/engine');
 const { STRENGTH_VERSION, DEFAULT_H, DEFAULT_K, clampH, clampK, STALE_MS } = require('../research/strength/config');
 const { loadM15Parallel, loadH1Parallel, loadH4Parallel } = require('../research/comparison/dbload');
 const { bosDir, aggregateH4, H4_MS, H1_MS } = require('../research/strength/bos');
@@ -35,6 +35,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const STRUCT_DAYS = 21;         // M15 window loaded for structure (also covers the M15 BoS lookback)
 const STRUCT_BOS_N = 6;         // prior-candle lookback for the structure's BoS-continuation term
 const GAP_WEIGHT = 0.5, STRUCT_WEIGHT = 0.5;
+const HOUR_MS = 60 * 60 * 1000; // window for the presentation-only "gap change over the last hour"
+const GAP1H_FLOOR = 0.01;       // pp; below this the 1h-ago gap is too small for a stable % change
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -99,6 +101,19 @@ module.exports = async function handler(req, res) {
       }
       pairs.forEach((r) => { r.bos = bosByPair[r.pair] || { h4: null, h1: null, m15: null }; });
 
+      // ---- presentation-only: how each pair's gap has changed over the last hour (NOT ranking) ----
+      // Reconstruct the gap as it stood ~1h ago from the history snapshot at/just-before (dataMs−1h),
+      // using the SAME rolling K-event reference the live score uses — the gap a viewer saw then.
+      const target1h = dataMs - HOUR_MS;
+      let h1 = null;
+      for (let i = r.history.length - 1; i >= 0; i--) { if (r.history[i].ms <= target1h) { h1 = r.history[i]; break; } }
+      const gapAt = (snap, base, quote) => {
+        if (!snap || snap.eventNo == null || snap.eventNo < K) return null;
+        const ref = eventByNumber(engineEvents, snap.eventNo - K);
+        if (!ref) return null;
+        return (snap.idx[base] - ref.idx[base]) - (snap.idx[quote] - ref.idx[quote]);
+      };
+
       // ---- 15M candle structure in the trade direction, since the direction last flipped ----
       // The "trade direction" is the sign of the current pair gap; the anchor is the first event of
       // that direction's run (directionRunStart), capped to the loaded M15 window.
@@ -123,6 +138,19 @@ module.exports = async function handler(req, res) {
         r.gapComp = gapComp;
         r.structComp = structComp;
         r.rankScore = GAP_WEIGHT * gapComp + STRUCT_WEIGHT * structComp;
+
+        // Presentation-only gap change over the last hour: how the gap's MAGNITUDE (the pair's
+        // directional strength) widened (+) or narrowed (−) vs ~1h ago. Null when there is no
+        // comparable snapshot an hour back or the 1h-ago gap is too small for a stable %.
+        const g1 = gapAt(h1, r.base, r.quote);
+        r.gap1h = g1;
+        r.gap1hUtc = h1 ? iso(h1.ms) : null;
+        if (g1 != null && Math.abs(g1) >= GAP1H_FLOOR) {
+          const pct = (Math.abs(r.score) - Math.abs(g1)) / Math.abs(g1) * 100;
+          r.gapChgPct = Math.max(-999, Math.min(999, pct));
+        } else {
+          r.gapChgPct = null;
+        }
       });
     }
 
@@ -156,7 +184,7 @@ module.exports = async function handler(req, res) {
         loadedFromCheckpoint, resolution: 'M15', unit: 'price events',
         indexUnit: 'log-percentage points (pp)', eventWindow: K,
         bos: { h4: BOS_H4, h1: BOS_H1, m15: BOS_M15 },
-        rank: { gapWeight: GAP_WEIGHT, structWeight: STRUCT_WEIGHT, structWindowDays: STRUCT_DAYS, structBosN: STRUCT_BOS_N },
+        rank: { gapWeight: GAP_WEIGHT, structWeight: STRUCT_WEIGHT, structWindowDays: STRUCT_DAYS, structBosN: STRUCT_BOS_N, gapChangeHours: 1 },
       },
       disclaimer:
         'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Per-pair break-of-structure badges (H4 over the prior ' + BOS_H4 + ', H1 over the prior ' + BOS_H1 + ', 15M over the prior ' + BOS_M15 + ' completed candles) show ONLY when the break direction matches the pair\'s strength trend. Pairs are RANKED by ' + Math.round(GAP_WEIGHT * 100) + '% currency gap (relative magnitude) + ' + Math.round(STRUCT_WEIGHT * 100) + '% 15M candle structure in the trade direction — body, wicks, candle direction, break-of-structure and net momentum — measured from the point the pair\'s strength direction (buy/sell) last flipped (capped to the last ' + STRUCT_DAYS + ' days). Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
