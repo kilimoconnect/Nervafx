@@ -260,16 +260,6 @@
   .strctrl .pos{font-variant-numeric:tabular-nums}
   .strsort{cursor:pointer;user-select:none}.strsort .ar{color:var(--accent);font-weight:800}
   .strnote{font-size:11.5px;color:var(--text-muted);font-style:italic;margin:6px 2px 0}
-  /* Gap Evolution tab */
-  .gapevo h3 .geval{font-size:12px;font-weight:600;margin-left:10px;color:var(--text-muted)}
-  .gapevo .gesub{font-size:11.5px;color:var(--text-muted);margin:2px 0 8px}
-  .gapevo .gechips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
-  .gapevo .gechip{font-size:9.5px;font-weight:800;letter-spacing:.03em;padding:2px 7px;border-radius:4px;border:1px solid;white-space:nowrap}
-  .gapevo .gechip.up{color:var(--up);border-color:rgba(22,199,132,.5)}
-  .gapevo .gechip.dn{color:var(--dn);border-color:rgba(246,70,93,.5)}
-  .gapevo .gechart{width:100%;background:var(--flow-bg);border:1px solid var(--border);border-radius:10px;padding:6px 4px}
-  .gapevo .gesvg{width:100%;height:auto;display:block}
-  .gapevo .gefoot{font-size:10.5px;color:var(--text-muted);margin-top:8px;line-height:1.5}
   /* Stacked vertically: each table spans full width, so the wide Price Strength column fits with no horizontal scroll */
   .splitwrap{display:flex;flex-direction:column;gap:20px;align-items:stretch}
   .splitwrap .splitcol{width:100%;min-width:0}
@@ -332,7 +322,6 @@
       <button data-view="performance" title="Performance of pairs that qualified for the alert — tracked from first trigger until the direction flips">Pair Performance</button>
       <button data-view="strength" title="Price-only currency strength over the most recent K price events (not a time window) — research, UNVALIDATED">Price Strength</button>
       <button data-view="participation" title="Side by side — tracked Pair Performance setups (left) next to price-only currency strength (right)">Side by Side</button>
-      <button data-view="gapevo" title="Gap Evolution — hourly sum of Gap Δ1h across the top-10 pairs over the previous 36 hours">Gap Evolution</button>
     </span>
     <span class="seg" id="chartSeg" title="Switch between Renko bricks and normal candlesticks">
       <button data-chart="renko">Renko</button>

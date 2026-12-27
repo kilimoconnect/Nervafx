@@ -79,7 +79,7 @@
     kind: qp('instrument') && qp('instrument').indexOf('IDX:')===0 ? 'index' : (qp('kind')||'pair'),
     instrument: qp('instrument') || 'EUR_USD',
     mode: 'close',
-    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':(qp('view')==='performance'?'performance':(qp('view')==='strength'?'strength':(qp('view')==='gapevo'?'gapevo':'single')))),
+    view: qp('view')==='compare'?'compare':(qp('view')==='participation'?'participation':(qp('view')==='performance'?'performance':(qp('view')==='strength'?'strength':'single'))),
     resolution: qp('resolution') || 'M5',
     step: qp('step') ? parseFloat(qp('step')) : null,
     asOf: qp('asOf') ? +qp('asOf') : null,
@@ -111,7 +111,6 @@
     else if(S.view==='participation'){p.view='participation';}
     else if(S.view==='performance'){p.view='performance';}
     else if(S.view==='strength'){p.view='strength';}
-    else if(S.view==='gapevo'){p.view='gapevo';}
     else if(S.view==='sim'){p.view='sim';}
     else {p.instrument=S.instrument; if(S.kind==='pair')p.resolution=S.resolution;}
     if(S.step!=null)p.step=S.step;
@@ -129,7 +128,6 @@
     if(S.view==='participation'){var up='/api/inverted-flow?view=participation'; if(S.step!=null)up+='&step='+S.step; if(S.asOf)up+='&asOf='+S.asOf; return up;}
     if(S.view==='performance'){var upf='/api/inverted-flow?view=performance'; if(S.asOf)upf+='&asOf='+S.asOf; return upf;}
     if(S.view==='strength'){var us='/api/currency-strength?1=1'; if(S.asOf)us+='&asOf='+S.asOf; return us;}
-    if(S.view==='gapevo'){var ge='/api/currency-strength?view=gap-evolution'; if(S.asOf)ge+='&asOf='+S.asOf; return ge;}
     var u='/api/inverted-flow?instrument='+encodeURIComponent(S.instrument);
     if(S.kind==='pair')u+='&resolution='+S.resolution;
     if(S.step!=null)u+='&step='+S.step;
@@ -1208,58 +1206,6 @@
     };
   }
 
-  // ========================= Gap Evolution =========================
-  // Line chart: for each of the previous 36 hours, the SUM of signed Gap Δ1h across the TOP 10 pairs
-  // locked at the selected time. Rising = the top pairs' gaps broadly widening; below zero = narrowing.
-  function renderGapEvo(){
-    var d=S.data; host.innerHTML='';
-    var wrap=document.createElement('div'); wrap.className='pairrank gapevo';
-    if(!d || d.available===false){ wrap.innerHTML='<h3>Gap Evolution</h3><div class="sub">'+esc((d&&d.reason)||'No data')+'</div>'; host.appendChild(wrap); return; }
-    var pts=d.points||[], top=d.top||[];
-    var latest=pts.length?pts[pts.length-1]:null;
-    var latestSum=latest?latest.sum:null;
-    // header: title + locked top-10 chips + latest value
-    var chips=top.map(function(t){ return '<span class="gechip '+(t.dir==='up'?'up':'dn')+'">'+t.pair.replace('_','/')+' '+(t.dir==='up'?'▲':'▼')+'</span>'; }).join('');
-    var lv=(latestSum==null)?'<span class="mut">—</span>':('<b style="color:'+(latestSum>=0?'var(--up)':'var(--dn)')+'">'+(latestSum>=0?'+':'')+latestSum.toFixed(1)+'%</b>');
-    var h='<h3>Gap Evolution <span class="geval">latest Σ Gap Δ1h (top 10): '+lv+'</span></h3>';
-    h+='<div class="gesub">Sum of signed Gap Δ1h across the top-10 pairs (locked at the selected time), hourly over the previous '+(d.hours||36)+' hours · '+(d.asOfUtc?eatStamp(Date.parse(d.asOfUtc)):'—')+'</div>';
-    h+='<div class="gechips">'+chips+'</div>';
-
-    // ---- SVG line chart ----
-    var W=1000,H=360, padL=52,padR=18,padT=16,padB=44;
-    var plotW=W-padL-padR, plotH=H-padT-padB, n=pts.length;
-    var abs=pts.map(function(p){return p.sum==null?0:Math.abs(p.sum);});
-    var M=abs.length?Math.max.apply(null,abs):1; M=Math.max(1,Math.ceil(M*1.12));
-    var X=function(i){ return padL + (n<=1?plotW/2:(i/(n-1))*plotW); };
-    var Y=function(v){ return padT + plotH/2 - (v/M)*(plotH/2); };
-    var zeroY=Y(0);
-    var s='<svg class="gesvg" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">';
-    // horizontal gridlines at +M, +M/2, 0, -M/2, -M
-    [M, M/2, 0, -M/2, -M].forEach(function(gv){ var gy=Y(gv); var mid=(gv===0);
-      s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="'+(mid?'var(--text-muted)':'var(--border)')+'" stroke-width="'+(mid?1.2:0.8)+'"'+(mid?'':' stroke-dasharray="3 4"')+' opacity="'+(mid?0.7:0.5)+'"/>';
-      s+='<text x="'+(padL-6)+'" y="'+(gy+3.5).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--text-muted)">'+(gv>0?'+':'')+gv.toFixed(0)+'%</text>';
-    });
-    // x labels every 6 hours (and date at EAT midnight)
-    for(var i=0;i<n;i++){ if((n-1-i)%6!==0) continue; var ms=pts[i].ms, st=eatStamp(ms), hh=st.slice(11,13), lab=(hh==='00')?st.slice(5,10):st.slice(11,16);
-      s+='<line x1="'+X(i).toFixed(1)+'" y1="'+padT+'" x2="'+X(i).toFixed(1)+'" y2="'+(padT+plotH)+'" stroke="var(--border)" stroke-width="0.6" opacity="0.35"/>';
-      s+='<text x="'+X(i).toFixed(1)+'" y="'+(padT+plotH+16)+'" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">'+lab+'</text>';
-    }
-    // line (break on null), colored dots + hover tooltips
-    var seg=[]; var dots='';
-    for(var j=0;j<n;j++){ var p=pts[j];
-      if(p.sum==null || !isFinite(p.sum)){ if(seg.length){ s+='<polyline points="'+seg.join(' ')+'" fill="none" stroke="var(--accent,#3b82f6)" stroke-width="2"/>'; seg=[]; } continue; }
-      var x=X(j), y=Y(p.sum); seg.push(x.toFixed(1)+','+y.toFixed(1));
-      var col=p.sum>=0?'var(--up)':'var(--dn)';
-      var tip=eatStamp(p.ms)+' — Σ Gap Δ1h (top 10): '+(p.sum>=0?'+':'')+p.sum.toFixed(1)+'% ('+p.n+'/'+top.length+' pairs)';
-      dots+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="3" fill="'+col+'"><title>'+esc(tip)+'</title></circle>';
-    }
-    if(seg.length) s+='<polyline points="'+seg.join(' ')+'" fill="none" stroke="var(--accent,#3b82f6)" stroke-width="2"/>';
-    s+=dots+'</svg>';
-    h+='<div class="gechart">'+s+'</div>';
-    h+='<div class="gefoot">'+esc(d.disclaimer||'')+'</div>';
-    wrap.innerHTML=h; host.appendChild(wrap);
-  }
-
   // ========================= header / coverage / legend =========================
   function renderHeader(){
     var d=S.data, hdr=document.getElementById('charthdr'), cov=document.getElementById('coverage');
@@ -1271,7 +1217,7 @@
       else sub='step <b>'+m.step+'pp</b>'+(m.stepMode==='dynamic'?' (180-day vol-scaled)':'')+' · <b>M15 basket snapshots</b> · continuous '+((m.lookbackDays)||45)+'-day engine (matches 8-Index Compare) · width = basket snapshots';
     }
     // the compare, performance & participation views render their own title/coverage inside #host — keep header empty
-    var ownHead=(S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength'||S.view==='gapevo');
+    var ownHead=(S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength');
     hdr.innerHTML=ownHead?'':('<div class="chrow"><span class="chTitle">'+esc(title)+'</span></div><div class="chSub">'+sub+'</div>');
     // coverage
     var c='';
@@ -1285,7 +1231,7 @@
     cov.innerHTML=ownHead?'':c;
     // legend
     var leg=document.getElementById('legend');
-    if(S.view==='performance'||S.view==='strength'||S.view==='participation'||S.view==='gapevo'){
+    if(S.view==='performance'||S.view==='strength'||S.view==='participation'){
       leg.innerHTML='';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
     }
@@ -1328,7 +1274,6 @@
     else if(S.view==='participation'){ destroyLW(); destroyPLW(); renderSplit(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='performance'){ destroyLW(); destroyPLW(); renderPerformance(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='strength'){ destroyLW(); destroyPLW(); renderStrength(); document.getElementById('replaybar').style.display='none'; }
-    else if(S.view==='gapevo'){ destroyLW(); destroyPLW(); renderGapEvo(); document.getElementById('replaybar').style.display='none'; }
     else { destroyPLW(); renderSingle(); renderReplay(); }
     syncControls();
   }
@@ -1352,12 +1297,12 @@
     var m=S.data&&S.data.meta;
     var stepIn=document.getElementById('stepIn'), unit=document.getElementById('stepUnit'), lbl=document.getElementById('stepLbl');
     if(m){ stepIn.value=m.step; if(m.kind==='index'){unit.textContent='pp';lbl.textContent='Step';stepIn.step='0.01';}else{unit.textContent='('+m.stepPips+' pip)';lbl.textContent='Step';stepIn.step=String(m.pip);} }
-    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength'||S.view==='gapevo')?'none':'inline-flex';
+    document.getElementById('instSel').parentElement.style.display = (S.view==='sim'||S.view==='compare'||S.view==='participation'||S.view==='performance'||S.view==='strength')?'none':'inline-flex';
   }
 
   // wire events
   document.querySelectorAll('#kindSeg button').forEach(function(b){b.onclick=function(){ S.kind=b.getAttribute('data-kind'); S.instrument = S.kind==='index'?'IDX:EUR':'EUR_USD'; S.step=null; S.view='single'; nav({view:null,instrument:S.instrument, resolution:S.kind==='pair'?S.resolution:null}); };});
-  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='performance')nav({view:'performance',instrument:null,resolution:null,step:null}); else if(v==='strength')nav({view:'strength',instrument:null,resolution:null,step:null}); else if(v==='gapevo')nav({view:'gapevo',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
+  document.querySelectorAll('#viewSeg button').forEach(function(b){b.onclick=function(){ var v=b.getAttribute('data-view'); if(v==='compare')nav({view:'compare',instrument:null,resolution:null}); else if(v==='participation')nav({view:'participation',instrument:null,resolution:null,step:null}); else if(v==='performance')nav({view:'performance',instrument:null,resolution:null,step:null}); else if(v==='strength')nav({view:'strength',instrument:null,resolution:null,step:null}); else if(v==='sim')nav({view:'sim',instrument:null,resolution:null,step:null}); else nav({view:null,instrument:S.instrument}); };});
   document.querySelectorAll('#resSeg button').forEach(function(b){b.onclick=function(){ S.resolution=b.getAttribute('data-res'); S.step=null; nav({resolution:S.resolution,step:null}); };});
   document.getElementById('instSel').onchange=function(){ S.instrument=this.value; S.kind=this.value.indexOf('IDX:')===0?'index':'pair'; nav({instrument:S.instrument}); };
   document.getElementById('instSearch').oninput=function(){ buildInstruments(); };
