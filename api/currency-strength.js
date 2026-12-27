@@ -38,6 +38,13 @@ const GAP_WEIGHT = 0.5, STRUCT_WEIGHT = 0.5;
 const HOUR_MS = 60 * 60 * 1000; // window for the presentation-only "gap change over the last hour"
 const GAP_HOURS = [1, 2, 3, 4]; // presentation-only gap-change windows (Gap Δ1h … Δ4h)
 const GAP1H_FLOOR = 0.01;       // pp; below this the Nh-ago gap is too small for a stable % change
+// Resume far enough back that the replayed snapshot history always reaches the oldest window a view
+// needs: the strength view reconstructs the gap up to max(GAP_HOURS) ago, the Gap-Evolution chart up
+// to EVO_HOURS+1 ago. Without this the history can be truncated to the nearest recent checkpoint and
+// the deeper Gap Δ3h/Δ4h cells (and early evolution points) fall to "—".
+const MIN_STRENGTH_HISTORY_MS = (Math.max.apply(null, GAP_HOURS) + 2) * HOUR_MS;  // ≈ 6h
+const EVO_HOURS = 36;                                   // Gap-Evolution chart: hourly points shown
+const EVO_MIN_HISTORY_MS = (EVO_HOURS + 2) * HOUR_MS;   // ≈ 38h (36 points + the 1h Δ lookback + buffer)
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -67,7 +74,10 @@ async function computeStrengthData(sb, opts = {}) {
     const maxEvents = clampInt(q.events, 1500, 50, 5000);
     const tailLen = clampInt(q.tail, 300, 20, 2000);
 
-    const { res: r, built, loadedFromCheckpoint } = await resumeToCutoff(sb, { h, K, cutoffMs });
+    // Internal (not URL) option: how far back the replayed history must reach. Defaults to the
+    // strength view's need (≈6h); the Gap-Evolution view passes EVO_MIN_HISTORY_MS (≈38h).
+    const minHistoryMs = q.__minHistoryMs != null ? q.__minHistoryMs : MIN_STRENGTH_HISTORY_MS;
+    const { res: r, built, loadedFromCheckpoint } = await resumeToCutoff(sb, { h, K, cutoffMs, minHistoryMs });
 
     if (!r || !r.history.length) {
       return { ok: true, view: 'strength', available: false, reason: built && built.nRejected ? 'no synchronized M15 snapshots at or before this time' : 'no M15 data at or before this time', version: STRENGTH_VERSION, asOfUtc: iso(cutoffMs) };
@@ -198,13 +208,84 @@ async function computeStrengthData(sb, opts = {}) {
   }
 }
 
+// GET /api/currency-strength?view=gap-evolution — the hourly "sum of Gap Δ1h" evolution.
+//
+// Locks the TOP 10 pairs (by rankScore) as of the selected time, then for each of the previous
+// EVO_HOURS hourly points reconstructs each locked pair's Gap Δ1h at that hour (gap magnitude now vs
+// 1h earlier, the same measure as the Price-Strength column) and SUMS the signed % across the 10.
+// All reconstructed from a single engine run whose history is forced to span ≥ EVO_MIN_HISTORY_MS.
+// Presentation-only — nothing here feeds ranking, trading or the email. UNVALIDATED.
+async function computeGapEvolution(sb, opts = {}) {
+  const q = opts || {};
+  // One strength run with history forced back ≥38h and a generous snapshot/event tail to span 36h.
+  const base = await computeStrengthData(sb, Object.assign({}, q, {
+    __minHistoryMs: EVO_MIN_HISTORY_MS, tail: 2000, events: 5000,
+  }));
+  if (!base || base.available === false) {
+    return { ok: true, view: 'gap-evolution', available: false, reason: (base && base.reason) || 'no data', version: STRENGTH_VERSION, asOfUtc: base && base.asOfUtc };
+  }
+  if (base.warmup || !base.pairScores) {
+    return { ok: true, view: 'gap-evolution', available: false, reason: 'warming up', version: STRENGTH_VERSION, asOfUtc: base.asOfUtc };
+  }
+
+  const K = base.K;
+  const dataMs = base.dataMs;
+  const hist = base.tail || [];        // [{ ms, eventNo, idx }] ascending — replayed snapshot history
+  const events = base.events || [];    // [{ n, ms, idx }] ascending — events over the window
+
+  // TOP 10 as of the selected time, by the same blended rankScore the Price-Strength tab sorts on.
+  const top = (base.pairScores || [])
+    .filter((r) => r.rankScore != null)
+    .sort((a, b) => b.rankScore - a.rankScore)
+    .slice(0, 10)
+    .map((r) => ({ pair: r.pair, base: r.base, quote: r.quote, dir: r.score >= 0 ? 'up' : 'down' }));
+
+  // Pair gap (A/B strength) at a snapshot, using the SAME rolling K-event reference as the live score.
+  const gapAt = (snap, bse, qte) => {
+    if (!snap || snap.eventNo == null || snap.eventNo < K) return null;
+    const ref = eventByNumber(events, snap.eventNo - K);
+    if (!ref) return null;
+    return (snap.idx[bse] - ref.idx[bse]) - (snap.idx[qte] - ref.idx[qte]);
+  };
+  const snapAt = (t) => { for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].ms <= t) return hist[i]; } return null; };
+
+  // Hourly points, OLDEST → NEWEST. Each = Σ signed Gap Δ1h over the locked top-10 at that hour.
+  const points = [];
+  for (let H = EVO_HOURS - 1; H >= 0; H--) {
+    const T = dataMs - H * HOUR_MS;
+    const sNow = snapAt(T), sPrev = snapAt(T - HOUR_MS);
+    let sum = 0, n = 0; const per = {};
+    top.forEach((p) => {
+      const gNow = gapAt(sNow, p.base, p.quote), gPrev = gapAt(sPrev, p.base, p.quote);
+      let d = null;
+      if (gNow != null && gPrev != null && Math.abs(gPrev) >= GAP1H_FLOOR) {
+        d = Math.max(-999, Math.min(999, (Math.abs(gNow) - Math.abs(gPrev)) / Math.abs(gPrev) * 100));
+        sum += d; n += 1;
+      }
+      per[p.pair] = d == null ? null : Math.round(d * 10) / 10;
+    });
+    points.push({ hourUtc: iso(T), ms: T, sum: n ? Math.round(sum * 10) / 10 : null, n, per });
+  }
+
+  return {
+    ok: true, view: 'gap-evolution', available: true, version: base.version,
+    requestedAsOfUtc: base.requestedAsOfUtc, asOfUtc: base.asOfUtc, dataMs, dataUtc: base.dataUtc,
+    live: base.live, hours: EVO_HOURS, top, points,
+    meta: { metric: 'sum of signed Gap Δ1h over the top-10 pairs (locked at the selected time)', gap1hFloor: GAP1H_FLOOR, rank: base.meta && base.meta.rank },
+    disclaimer: 'Gap-Evolution: for each of the previous ' + EVO_HOURS + ' hours, the SUM of the signed Gap Δ1h (how each pair\'s currency-gap magnitude widened + or narrowed − vs one hour earlier) across the TOP 10 pairs ranked at the selected time. A rising line = the top pairs\' gaps are broadly widening (strengthening); below zero = broadly narrowing. Presentation-only, reconstructed from the price-event strength engine — NOT used for ranking, trading or the email. Research, UNVALIDATED.',
+  };
+}
+
 module.exports = async function handler(req, res) {
   cors(res);
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'GET only' });
   try {
     const sb = getClient();
-    const out = await computeStrengthData(sb, req.query || {});
+    const q = req.query || {};
+    const out = (q.view === 'gap-evolution')
+      ? await computeGapEvolution(sb, q)
+      : await computeStrengthData(sb, q);
     return res.json(out);
   } catch (e) {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });
@@ -212,4 +293,5 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.computeStrengthData = computeStrengthData;
+module.exports.computeGapEvolution = computeGapEvolution;
 module.exports.maxDuration = 120;
