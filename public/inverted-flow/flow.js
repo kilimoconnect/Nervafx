@@ -559,19 +559,26 @@
     // -------- LEFT: Pair Performance --------
     var left=document.createElement('div'); left.className='splitcol pairrank';
     var prows=(perf&&perf.rows)||[];
-    // Cross-match: a pair that appears in BOTH columns AND agrees on direction gets highlighted.
-    // Performance direction = its lean (LONG=up); Price Strength direction = sign of the gap
-    // (positive=up/buy, negative=down/sell). Opposite-direction duplicates are NOT highlighted.
-    var srAll=(str&&str.pairScores)||[];
-    var perfDir={}; prows.forEach(function(r){ perfDir[r.pair]=!!r.leanUp; });
-    var strDir={}; srAll.forEach(function(r){ strDir[r.pair]=(Number(r.score)>=0); });
+    var pTop=prows.slice(0,10);   // the left rows actually shown (top 10)
+    // Rank the right column exactly as displayed below, then take its top 10, so the cross-match is
+    // computed from the SAME rows the user sees (a pair outside either top 10 is not a visible match).
+    var srows=(str&&str.pairScores)?str.pairScores.slice():[];
+    var hasRankR=srows.some(function(r){return r.rankScore!=null;});
+    if(S.strSort==='signed') srows.sort(function(a,b){return b.score-a.score;});
+    else if(S.strSort==='abs'||!hasRankR) srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
+    else srows.sort(function(a,b){return (b.rankScore||0)-(a.rankScore||0);});
+    srows=srows.slice(0,10);   // the right rows actually shown (top 10)
+    // Cross-match: highlight a pair ONLY when it appears in BOTH visible top-10 columns and both
+    // agree on direction. Performance direction = lean (LONG=up); Price Strength = sign of the gap.
+    var perfDir={}; pTop.forEach(function(r){ perfDir[r.pair]=!!r.leanUp; });
+    var strDir={}; srows.forEach(function(r){ strDir[r.pair]=(Number(r.score)>=0); });
     var matched={}; Object.keys(perfDir).forEach(function(p){ if((p in strDir) && perfDir[p]===strDir[p]) matched[p]=true; });
     var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">top 10 · tracked setups · move since trigger</span></h3>';
     if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
     else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
     else {
       lh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Dir</th><th class="num">Move&nbsp;%</th><th class="num">Pips</th></tr></thead><tbody>';
-      prows.slice(0,10).forEach(function(r,i){
+      pTop.forEach(function(r,i){
         var disp=r.pair.replace('_','/');
         var up=!!r.leanUp;
         var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
@@ -588,14 +595,7 @@
 
     // -------- RIGHT: Price Strength --------
     var right=document.createElement('div'); right.className='splitcol pairrank';
-    var srows=(str&&str.pairScores)?str.pairScores.slice():[];
-    var hasRankR=srows.some(function(r){return r.rankScore!=null;});
-    // Rank by the blended score (50% gap + 50% 15M structure) — same as the Price Strength tab.
-    // Honours the shared sort toggle: blend (default) / |gap| / signed.
-    if(S.strSort==='signed') srows.sort(function(a,b){return b.score-a.score;});
-    else if(S.strSort==='abs'||!hasRankR) srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
-    else srows.sort(function(a,b){return (b.rankScore||0)-(a.rankScore||0);});
-    srows=srows.slice(0,10);   // show only the top 10
+    // srows (ranked, top 10) and hasRankR were computed above alongside the cross-match.
     function badges(bos,trendDir){ if(!bos)return ''; var out='';
       [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
     function sGapChg(r){ if(r.gapChgPct==null)return '<span class="mut" style="opacity:.45">—</span>';
