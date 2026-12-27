@@ -48,18 +48,13 @@ async function dbRowCount(sb, throughCloseMs) {
 
 const parseCount = (dataVersion) => { const n = parseInt(String(dataVersion || '').split('@')[0], 10); return isFinite(n) ? n : null; };
 
-/**
- * Newest checkpoint with snapshot_ms ≤ (cutoff − minHistoryMs) whose stored row count still matches
- * the DB. minHistoryMs (default 0) forces the resume point far enough back that the replayed snapshot
- * history spans at least that many ms — needed by callers that reconstruct values N hours back (the
- * Gap Δ1h–Δ4h columns and the 36-hour Gap-Evolution chart). 0 ⇒ newest checkpoint at/ before cutoff.
- */
-async function loadLatestValid(sb, { h, K, cutoffMs, minHistoryMs = 0 }) {
+/** Newest checkpoint with snapshot_ms ≤ cutoff whose stored row count still matches the DB. */
+async function loadLatestValid(sb, { h, K, cutoffMs }) {
   let rows = null;
   try {
     const { data, error } = await sb.from(TABLE).select('snapshot_ms,data_version,state')
       .eq('algo_version', STRENGTH_VERSION).eq('h', h).eq('k', K)
-      .lte('snapshot_ms', cutoffMs - (minHistoryMs || 0))
+      .lte('snapshot_ms', cutoffMs)
       .order('snapshot_ms', { ascending: false }).limit(CANDIDATES);
     if (error) return null;
     rows = data || [];
@@ -90,8 +85,8 @@ async function persist(sb, { h, K }, items) {
  * ladder. Returns { res, built, loadedFromCheckpoint }. `res` is the engine output; `built`
  * carries gap/coverage info over the loaded window.
  */
-async function resumeToCutoff(sb, { h, K, cutoffMs, stride = DEFAULT_STRIDE, minHistoryMs = 0 }) {
-  const latest = await loadLatestValid(sb, { h, K, cutoffMs, minHistoryMs });
+async function resumeToCutoff(sb, { h, K, cutoffMs, stride = DEFAULT_STRIDE }) {
+  const latest = await loadLatestValid(sb, { h, K, cutoffMs });
   // Load only the candles the engine still needs: after a checkpoint (open ≥ its snapshot ms,
   // so close > it), or the whole prefix on a cold build. Upper bound at the cutoff.
   const fromIso = latest ? iso(latest.snapshotMs) : undefined;

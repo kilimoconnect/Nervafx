@@ -38,10 +38,6 @@ const GAP_WEIGHT = 0.5, STRUCT_WEIGHT = 0.5;
 const HOUR_MS = 60 * 60 * 1000; // window for the presentation-only "gap change over the last hour"
 const GAP_HOURS = [1, 2, 3, 4]; // presentation-only gap-change windows (Gap Δ1h … Δ4h)
 const GAP1H_FLOOR = 0.01;       // pp; below this the Nh-ago gap is too small for a stable % change
-// Resume far enough back that the replayed snapshot history always reaches the oldest window the
-// strength view needs — it reconstructs the gap up to max(GAP_HOURS) ago. Without this the history
-// can be truncated to the nearest recent checkpoint and the deeper Gap Δ3h/Δ4h cells fall to "—".
-const MIN_STRENGTH_HISTORY_MS = (Math.max.apply(null, GAP_HOURS) + 2) * HOUR_MS;  // ≈ 6h
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -71,9 +67,7 @@ async function computeStrengthData(sb, opts = {}) {
     const maxEvents = clampInt(q.events, 1500, 50, 5000);
     const tailLen = clampInt(q.tail, 300, 20, 2000);
 
-    // Resume far enough back that the replayed snapshot history reaches the oldest gap window (≈6h),
-    // so the deeper Gap Δ3h/Δ4h cells don't fall to "—" when the nearest checkpoint is very recent.
-    const { res: r, built, loadedFromCheckpoint } = await resumeToCutoff(sb, { h, K, cutoffMs, minHistoryMs: MIN_STRENGTH_HISTORY_MS });
+    const { res: r, built, loadedFromCheckpoint } = await resumeToCutoff(sb, { h, K, cutoffMs });
 
     if (!r || !r.history.length) {
       return { ok: true, view: 'strength', available: false, reason: built && built.nRejected ? 'no synchronized M15 snapshots at or before this time' : 'no M15 data at or before this time', version: STRENGTH_VERSION, asOfUtc: iso(cutoffMs) };
