@@ -24,10 +24,17 @@ const { rankCurrencies, pairScores, scoresAtEvent, CURRENCIES, PAIRS, M15_MS } =
 const { STRENGTH_VERSION, DEFAULT_H, DEFAULT_K, clampH, clampK, STALE_MS } = require('../research/strength/config');
 const { loadM15Parallel, loadH1Parallel, loadH4Parallel } = require('../research/comparison/dbload');
 const { bosDir, aggregateH4, H4_MS, H1_MS } = require('../research/strength/bos');
+const { directionRunStart, candleStructure, structComponent } = require('../research/strength/structure');
 
 // Break-of-structure lookbacks per timeframe (candles before the latest completed one).
 const BOS_H4 = 2, BOS_H1 = 6, BOS_M15 = 24;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Pair ranking = 50% currency gap + 50% 15M candle structure in the trade direction, measured
+// from the point the pair's strength direction (buy/sell) last flipped. Structure is capped to a
+// bounded recent M15 window (older direction runs are measured over at most this many days).
+const STRUCT_DAYS = 21;         // M15 window loaded for structure (also covers the M15 BoS lookback)
+const STRUCT_BOS_N = 6;         // prior-candle lookback for the structure's BoS-continuation term
+const GAP_WEIGHT = 0.5, STRUCT_WEIGHT = 0.5;
 
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
@@ -74,8 +81,10 @@ module.exports = async function handler(req, res) {
     // M15 prior-24). Raw direction only — the view shows a badge only when it agrees with the
     // pair's strength trend. Small recent windows loaded just for this; failures degrade to null.
     if (pairs) {
+      const engineEvents = r.events || [];                       // retained event tail (with per-event idx)
+      const structFromMs = cutoffMs - STRUCT_DAYS * DAY_MS;      // oldest M15 we load for structure
       const [m15r, h1r, h4r] = await Promise.all([
-        loadM15Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 4 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+        loadM15Parallel(sb, PAIRS, { fromIso: iso(structFromMs), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
         loadH1Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 8 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
         loadH4Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - 18 * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
       ]);
@@ -89,6 +98,32 @@ module.exports = async function handler(req, res) {
         };
       }
       pairs.forEach((r) => { r.bos = bosByPair[r.pair] || { h4: null, h1: null, m15: null }; });
+
+      // ---- 15M candle structure in the trade direction, since the direction last flipped ----
+      // The "trade direction" is the sign of the current pair gap; the anchor is the first event of
+      // that direction's run (directionRunStart), capped to the loaded M15 window.
+      const maxAbsGap = pairs.reduce((mx, r) => Math.max(mx, Math.abs(r.score)), 0) || 1;
+      pairs.forEach((r) => {
+        const dir = r.score >= 0 ? 1 : -1;
+        const run = directionRunStart(engineEvents, K, r.base, r.quote);
+        const anchorMs = Math.max(run ? run.startMs : structFromMs, structFromMs);
+        const cs = (m15r[r.pair] || []).filter((c) => {
+          const o = (c.openMs != null ? c.openMs : Date.parse(c.time));
+          return o >= anchorMs && (o + M15_MS) <= cutoffMs;        // in-window AND completed (causal)
+        });
+        const st = candleStructure(cs, dir, { bosN: STRUCT_BOS_N });
+        const gapComp = Math.abs(r.score) / maxAbsGap;             // 0..1 (relative magnitude, as now)
+        const structComp = structComponent(st.raw);               // 0..1 (−1..+1 favourability mapped)
+        r.structScore = st.raw;
+        r.structParts = st.parts;
+        r.structN = st.n;
+        r.structBos = st.bos;
+        r.dirStartMs = run ? run.startMs : null;
+        r.dirStartUtc = run ? iso(run.startMs) : null;
+        r.gapComp = gapComp;
+        r.structComp = structComp;
+        r.rankScore = GAP_WEIGHT * gapComp + STRUCT_WEIGHT * structComp;
+      });
     }
 
     // Event series for the chart (event-number axis). Capped to the most recent `maxEvents`.
@@ -121,9 +156,10 @@ module.exports = async function handler(req, res) {
         loadedFromCheckpoint, resolution: 'M15', unit: 'price events',
         indexUnit: 'log-percentage points (pp)', eventWindow: K,
         bos: { h4: BOS_H4, h1: BOS_H1, m15: BOS_M15 },
+        rank: { gapWeight: GAP_WEIGHT, structWeight: STRUCT_WEIGHT, structWindowDays: STRUCT_DAYS, structBosN: STRUCT_BOS_N },
       },
       disclaimer:
-        'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Per-pair break-of-structure badges (H4 over the prior ' + BOS_H4 + ', H1 over the prior ' + BOS_H1 + ', 15M over the prior ' + BOS_M15 + ' completed candles) show ONLY when the break direction matches the pair\'s strength trend. Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
+        'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Per-pair break-of-structure badges (H4 over the prior ' + BOS_H4 + ', H1 over the prior ' + BOS_H1 + ', 15M over the prior ' + BOS_M15 + ' completed candles) show ONLY when the break direction matches the pair\'s strength trend. Pairs are RANKED by ' + Math.round(GAP_WEIGHT * 100) + '% currency gap (relative magnitude) + ' + Math.round(STRUCT_WEIGHT * 100) + '% 15M candle structure in the trade direction — body, wicks, candle direction, break-of-structure and net momentum — measured from the point the pair\'s strength direction (buy/sell) last flipped (capped to the last ' + STRUCT_DAYS + ' days). Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
     });
   } catch (e) {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });

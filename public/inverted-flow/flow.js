@@ -96,7 +96,7 @@
     cursor: null,            // replay cursor (null = full)
     data: null, computed: null, play: null, speed: 4,
     // Price Strength view: client-side playback cursor (ms; null = tip) + table sort + play timer.
-    strCursor: null, strSort: (function(){ try{var v=localStorage.getItem('nfx_str_sort'); if(v==='signed'||v==='abs')return v;}catch(e){} return 'abs'; })(), strPlay: null,
+    strCursor: null, strSort: (function(){ try{var v=localStorage.getItem('nfx_str_sort'); if(v==='signed'||v==='abs'||v==='blend')return v;}catch(e){} return 'blend'; })(), strPlay: null,
   };
   if (S.instrument.indexOf('IDX:')===0) S.kind='index';
 
@@ -589,22 +589,27 @@
     // -------- RIGHT: Price Strength --------
     var right=document.createElement('div'); right.className='splitcol pairrank';
     var srows=(str&&str.pairScores)?str.pairScores.slice():[];
-    // Rank by the strength GAP (|magnitude|) — same ordering as the Price Strength tab (honours
-    // its |magnitude|/signed toggle, which defaults to |magnitude|).
+    var hasRankR=srows.some(function(r){return r.rankScore!=null;});
+    // Rank by the blended score (50% gap + 50% 15M structure) — same as the Price Strength tab.
+    // Honours the shared sort toggle: blend (default) / |gap| / signed.
     if(S.strSort==='signed') srows.sort(function(a,b){return b.score-a.score;});
-    else srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
-    var BT=(str.meta&&str.meta.bos)||{h4:2,h1:6,m15:24};
+    else if(S.strSort==='abs'||!hasRankR) srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
+    else srows.sort(function(a,b){return (b.rankScore||0)-(a.rankScore||0);});
     function badges(bos,trendDir){ if(!bos)return ''; var out='';
       [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
-    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">Sₐ−B, pp · in-trend BoS (H4·H1·15m)</span></h3>';
+    function sPct(r,up){ if(r.structComp==null)return '<span class="mut" style="opacity:.45">—</span>'; var pct=Math.round(r.structComp*100); var col=up?'var(--up)':'var(--dn)';
+      var p=r.structParts||{}; var tip='15M structure in the '+(up?'buy':'sell')+' direction = '+pct+'% over '+(r.structN||0)+' candles'+(r.dirStartUtc?(' since '+eatStamp(Date.parse(r.dirStartUtc))):'')+' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · dir '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
+      return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:5px"><b style="color:'+col+'">'+pct+'%</b><span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
+    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">rank = 50% gap + 50% 15M structure · in-trend BoS</span></h3>';
     if(str.available===false){ rh+='<div class="sub">Unavailable: '+esc(str.reason||'no data')+'</div>'; }
     else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
     else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
     else {
-      rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th>BoS</th></tr></thead><tbody>';
+      rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th>15M struct</th><th>BoS</th></tr></thead><tbody>';
       srows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var bb=badges(r.bos,trendDir);
         rh+='<tr data-pair="'+r.pair+'"'+(matched[r.pair]?' class="matchrow"':'')+'><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+(matched[r.pair]?' <span class="matchdot" title="Also in Pair Performance with the same direction">★</span>':'')+'</td>'
           +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+(up?'+':'')+Number(r.score).toFixed(3)+'</td>'
+          +'<td>'+sPct(r,up)+'</td>'
           +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td></tr>';
       });
       rh+='</tbody></table>';
@@ -991,6 +996,7 @@
   function strRanked(sc){ return CCYS.map(function(c){return {ccy:c,score:sc[c]};}).sort(function(a,b){return b.score-a.score;}); }
   function strPairRows(sc){ return PAIRS.map(function(p){var ab=p.split('_');return {pair:p,base:ab[0],quote:ab[1],score:sc[ab[0]]-sc[ab[1]]};}); }
   function strFmt(v){ return (v>=0?'+':'')+v.toFixed(3); }
+  function fPart(v){ if(v==null)return '—'; return (v>=0?'+':'')+Number(v).toFixed(2); }
 
   // Strength (score, pp) vs PRICE-EVENT NUMBER — one line per currency; a marker at the cursor event.
   function strChart(d,curN){
@@ -1050,24 +1056,40 @@
     // ---- 28-pair strengths table + in-trend BoS — MOVED TO THE TOP of the view ----
     // BoS direction is computed server-side at the data cutoff; a badge shows only when that
     // break agrees with the pair's strength trend at the current cursor.
-    var bosMap={}; (d.pairScores||[]).forEach(function(r){ bosMap[r.pair]=r.bos; });
+    var bosMap={},rsMap={},scMap={},rawMap={},dsMap={},nMap={},partMap={};
+    (d.pairScores||[]).forEach(function(r){ bosMap[r.pair]=r.bos; rsMap[r.pair]=r.rankScore; scMap[r.pair]=r.structComp; rawMap[r.pair]=r.structScore; dsMap[r.pair]=r.dirStartMs; nMap[r.pair]=r.structN; partMap[r.pair]=r.structParts; });
     var BT=(d.meta&&d.meta.bos)||{h4:2,h1:6,m15:24};
+    var RK=(d.meta&&d.meta.rank)||{gapWeight:0.5,structWeight:0.5,structWindowDays:21};
+    var hasRank=(d.pairScores||[]).some(function(r){return r.rankScore!=null;});
     function bosBadges(pair,trendDir){ var b=bosMap[pair]; if(!b)return ''; var out='';
       [['H4',b.h4],['H1',b.h1],['15m',b.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'" title="'+x[0]+' break of structure in the '+(trendDir==='up'?'up (buy)':'down (sell)')+' trend direction">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } });
       return out; }
+    function structCell(pair,up){ var sc2=scMap[pair]; if(sc2==null)return '<span class="mut" style="opacity:.45">—</span>';
+      var pct=Math.round(sc2*100); var raw=rawMap[pair]; var p=partMap[pair]||{}; var nn=nMap[pair]||0;
+      var ds=dsMap[pair]?(' · since '+eatStamp(dsMap[pair])):'';
+      var tip='15M candle structure in the '+(up?'buy':'sell')+' direction = '+pct+'% (raw '+(raw>=0?'+':'')+Number(raw).toFixed(2)+') over '+nn+' candle'+(nn===1?'':'s')+ds
+        +' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · direction '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
+      var col=up?'var(--up)':'var(--dn)';
+      return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:6px"><b style="color:'+col+'">'+pct+'%</b>'
+        +'<span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
     var rows=strPairRows(sc);
-    if(S.strSort==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);}); else rows.sort(function(a,b){return b.score-a.score;});
+    // Primary ranking = 50% currency gap + 50% 15M candle structure (server-computed rankScore).
+    var sortMode=(S.strSort==='abs'||S.strSort==='signed')?S.strSort:(hasRank?'blend':'abs');
+    if(sortMode==='blend') rows.sort(function(a,b){return (rsMap[b.pair]||0)-(rsMap[a.pair]||0);});
+    else if(sortMode==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
+    else rows.sort(function(a,b){return b.score-a.score;});
     var pr=document.createElement('div'); pr.className='pairrank';
-    var arAbs=S.strSort==='abs'?'<span class="ar">▾</span>':'', arSig=S.strSort==='signed'?'<span class="ar">▾</span>':'';
-    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">Sₐ−B = S(base) − S(quote), pp · BoS shown only in-trend (H4 prior-'+BT.h4+' · H1 prior-'+BT.h1+' · 15m prior-'+BT.m15+') · sort:</span>'
-      +' <span class="flt strsort" data-sort="abs">|magnitude|'+arAbs+'</span>'
+    var arB=sortMode==='blend'?'<span class="ar">▾</span>':'', arAbs=sortMode==='abs'?'<span class="ar">▾</span>':'', arSig=sortMode==='signed'?'<span class="ar">▾</span>':'';
+    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">rank = '+Math.round(RK.gapWeight*100)+'% gap + '+Math.round(RK.structWeight*100)+'% 15M structure (since direction flip, ≤'+RK.structWindowDays+'d) · BoS shown only in-trend · sort:</span>'
+      +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
+      +' <span class="flt strsort" data-sort="abs">|gap|'+arAbs+'</span>'
       +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
-    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Base</th><th>Quote</th><th class="num">Strength (pp)</th><th>Structure (in-trend BoS)</th><th style="width:22%">&nbsp;</th></tr></thead><tbody>';
-    var pMax=0; rows.forEach(function(r){ if(Math.abs(r.score)>pMax)pMax=Math.abs(r.score); }); if(pMax<=0)pMax=1;
-    rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var w=Math.max(3,Math.round(Math.abs(r.score)/pMax*100)); var bb=bosBadges(r.pair,trendDir);
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th><th>15M struct</th><th>In-trend BoS</th><th style="width:20%">Rank</th></tr></thead><tbody>';
+    var rMax=0; rows.forEach(function(r){ var v=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); if(v>rMax)rMax=v; }); if(rMax<=0)rMax=1;
+    rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var rv=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); var w=Math.max(3,Math.round(rv/rMax*100)); var bb=bosBadges(r.pair,trendDir);
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
-        +'<td class="s">'+r.base+'</td><td class="w">'+r.quote+'</td>'
         +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+strFmt(r.score)+'</td>'
+        +'<td>'+structCell(r.pair,up)+'</td>'
         +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td>'
         +'<td><span class="bar" style="width:'+w+'%;background:'+(up?'var(--up)':'var(--dn)')+'"></span></td></tr>'; });
     h+='</tbody></table>';
