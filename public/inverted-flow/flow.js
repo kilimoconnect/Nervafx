@@ -602,7 +602,7 @@
     left.innerHTML=lh;
 
     // -------- RIGHT: Price Strength --------
-    var right=document.createElement('div'); right.className='splitcol pairrank';
+    var right=document.createElement('div'); right.className='splitcol pairrank pstrength';
     var GHr=(str.meta&&str.meta.rank&&str.meta.rank.gapChangeHours)||[1,2,3,4];  // presentation-only Gap Δ windows
     // srows (ranked, top 10) and hasRankR were computed above alongside the cross-match.
     function badges(bos,trendDir){ if(!bos)return ''; var out='';

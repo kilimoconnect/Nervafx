@@ -260,9 +260,9 @@
   .strctrl .pos{font-variant-numeric:tabular-nums}
   .strsort{cursor:pointer;user-select:none}.strsort .ar{color:var(--accent);font-weight:800}
   .strnote{font-size:11.5px;color:var(--text-muted);font-style:italic;margin:6px 2px 0}
-  .splitwrap{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
-  .splitwrap .splitcol{flex:1 1 360px;min-width:300px}
-  @media(max-width:720px){ .splitwrap{gap:10px} .splitwrap .splitcol{flex:1 1 100%;min-width:0} }
+  /* Stacked vertically: each table spans full width, so the wide Price Strength column fits with no horizontal scroll */
+  .splitwrap{display:flex;flex-direction:column;gap:20px;align-items:stretch}
+  .splitwrap .splitcol{width:100%;min-width:0}
   .splitwrap .matchrow td{background:color-mix(in srgb,var(--accent) 13%,transparent)}
   .splitwrap .matchrow td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
   .matchdot{color:var(--accent);font-size:10px;vertical-align:middle}
