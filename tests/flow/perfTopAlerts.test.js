@@ -2,14 +2,29 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-// Stub the two module-level deps BEFORE requiring perfTopAlerts (it destructures them at load).
+// Stub the module-level deps BEFORE requiring perfTopAlerts (it destructures them at load).
 const inv = require('../../api/inverted-flow');
+const cs = require('../../api/currency-strength');
 const email = require('../../src/emailService');
 let FAKE = null;
+let FAKE_STR = null;
 let sentCount = 0;
+let lastTemplate = null;
 inv.computePerformanceData = async () => FAKE;
-email.sendBulk = async (recips) => { sentCount += 1; return recips; }; // non-empty array ⇒ "sent"
+cs.computeStrengthData = async () => FAKE_STR;
+email.sendBulk = async (recips, template) => { sentCount += 1; lastTemplate = template; return recips; }; // non-empty array ⇒ "sent"
 const { runPerfTopAlerts } = require('../../src/perfTopAlerts');
+
+// Price-Strength board with `nWiden` of its 10 top pairs showing a widening (positive) Gap Δ1h.
+// Default: all 10 widening (100% > 69%) → the gap-widening gate is OPEN so the other gates are tested.
+const strBoard = (nWiden = 10) => ({
+  ok: true, available: true,
+  pairScores: Array.from({ length: 10 }, (_, i) => ({
+    pair: 'P' + i + '_Q', score: 1 - i * 0.05, rankScore: 1 - i * 0.05,
+    gapChgPct: i < nWiden ? 5 : -5, structComp: 0.6,
+  })),
+});
+test.beforeEach(() => { FAKE_STR = strBoard(10); });
 
 // Minimal chainable Supabase mock. `state` = the flow_perf_top_state row (or null). Recipients fixed.
 function makeSb(state) {
@@ -120,4 +135,29 @@ test('strong gate: NEW MAX but the at-max pair is NOT strong → suppressed', as
   assert.strictEqual(out.newMax, true);
   assert.match(out.reason, /no Strong pair/);
   assert.strictEqual(sentCount, 0);
+});
+
+test('gap-widening gate: ≤69% of top-10 widening → suppressed (no send, no persist)', async () => {
+  sentCount = 0;
+  FAKE_STR = strBoard(5); // 5/10 = 50% ≤ 69%
+  FAKE = board([mkRow('EUR_AUD', 'strong'), mkRow('EUR_NZD', 'negative'), mkRow('GBP_USD', 'slowing')]);
+  const sb = makeSb({ top_pairs: ['AAA', 'BBB', 'CCC'], snapshot: [] }); // changed set
+  const out = await runPerfTopAlerts(sb, { source: 'test' });
+  assert.strictEqual(out.changed, true);
+  assert.strictEqual(out.sent, false, 'no send when the gap trend is not broad');
+  assert.match(out.reason, /gap widening 50% ≤ 69%/);
+  assert.strictEqual(sentCount, 0);
+  assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
+});
+
+test('gap-widening gate: >69% widening → gate open, email sent with the top-10 strength list', async () => {
+  sentCount = 0; lastTemplate = null;
+  FAKE_STR = strBoard(8); // 8/10 = 80% > 69%
+  FAKE = board([mkRow('EUR_AUD', 'strong'), mkRow('EUR_NZD', 'negative'), mkRow('GBP_USD', 'slowing')]);
+  const sb = makeSb({ top_pairs: ['AAA', 'BBB', 'CCC'], snapshot: [] });
+  const out = await runPerfTopAlerts(sb, { source: 'test' });
+  assert.strictEqual(out.sent, true);
+  assert.strictEqual(out.widening.met, true);
+  assert.ok(lastTemplate && lastTemplate.html.includes('Top 10 — Price Strength'), 'email lists the top-10 strength pairs');
+  assert.ok(lastTemplate.html.includes('8/10 gaps widening'), 'email shows the widening badge');
 });

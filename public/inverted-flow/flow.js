@@ -1003,13 +1003,16 @@
   function strPairRows(sc){ return PAIRS.map(function(p){var ab=p.split('_');return {pair:p,base:ab[0],quote:ab[1],score:sc[ab[0]]-sc[ab[1]]};}); }
   function strFmt(v){ return (v>=0?'+':'')+v.toFixed(3); }
   function fPart(v){ if(v==null)return '—'; return (v>=0?'+':'')+Number(v).toFixed(2); }
-  // Badge shown when MORE THAN 69% of the displayed top-10 pairs have a widening (increasing)
-  // Gap Δ1h. `pcts` = the gapChgPct of each displayed row (null = no value, counts as not-increasing).
+  // Gap-trend state badge. When MORE THAN 69% of the displayed top-10 pairs have a widening
+  // (increasing) Gap Δ1h, trading/email alerts are active (green). Otherwise the page states
+  // "no trading · no email" (red) — the same gate the email alert uses server-side.
+  // `pcts` = the gapChgPct of each displayed row (null = no value, counts as not-increasing).
   var GAP_TREND_THRESH=0.69;
   function gapTrendBadge(pcts){ var n=pcts.length; if(!n)return '';
     var inc=pcts.filter(function(p){return p!=null && p>0;}).length; var frac=inc/n;
-    if(frac<=GAP_TREND_THRESH) return '';
-    return ' <span class="trendbadge up" title="More than '+Math.round(GAP_TREND_THRESH*100)+'% of the top 10 pairs have a widening gap (Gap Δ1h increasing) over the last hour">▲ '+inc+'/'+n+' gaps widening · '+Math.round(frac*100)+'%</span>'; }
+    if(frac>GAP_TREND_THRESH)
+      return ' <span class="trendbadge up" title="More than '+Math.round(GAP_TREND_THRESH*100)+'% of the top 10 pairs have a widening gap (Gap Δ1h increasing) over the last hour — trading and email alerts active">▲ '+inc+'/'+n+' gaps widening · '+Math.round(frac*100)+'%</span>';
+    return ' <span class="trendbadge dn" title="'+Math.round(GAP_TREND_THRESH*100)+'% or fewer of the top 10 pairs have a widening gap — no trading and no email alerts until more than '+Math.round(GAP_TREND_THRESH*100)+'% are widening">⛔ No trading · no email — '+inc+'/'+n+' widening · '+Math.round(frac*100)+'%</span>'; }
 
   // Strength (score, pp) vs PRICE-EVENT NUMBER — one line per currency; a marker at the cursor event.
   function strChart(d,curN){

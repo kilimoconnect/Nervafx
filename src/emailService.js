@@ -1759,6 +1759,33 @@ function perfTopEmail(data) {
           <div style="color:#94a3b8;font-size:12px;font-weight:600;margin-top:2px">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} <span style="color:#475569">·</span> <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger <span style="color:#475569">·</span> <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</div>
         </div>`; }).join('')}
       </div>
+      ${(() => {
+        const stop = (data && data.strengthTop) || [];
+        if (!stop.length) return '';
+        const w = (data && data.widening) || {};
+        const gpTxt = (x) => (x == null || !isFinite(x)) ? '—' : ((x > 0 ? '▲ +' : (x < 0 ? '▼ ' : '')) + Number(x).toFixed(0) + '%');
+        const gpCol = (x) => (x == null || !isFinite(x)) ? '#94a3b8' : (x > 0 ? '#22c55e' : (x < 0 ? '#ef4444' : '#94a3b8'));
+        const wBadge = w.met
+          ? `<span style="color:#22c55e;font-weight:700">▲ ${w.inc}/${w.n} gaps widening · ${Math.round((w.frac || 0) * 100)}%</span>`
+          : `<span style="color:#ef4444;font-weight:700">⛔ only ${w.inc}/${w.n} widening · ${Math.round((w.frac || 0) * 100)}%</span>`;
+        const sRows = stop.map((r, i) => {
+          const up = Number(r.score) >= 0; const c = up ? '#22c55e' : '#ef4444';
+          const strc = (Number(r.score) >= 0 ? '+' : '') + Number(r.score).toFixed(3);
+          const st = (r.structComp == null) ? '—' : Math.round(r.structComp * 100) + '%';
+          return `<div style="padding:5px 0;border-bottom:1px solid rgba(30,41,59,0.6);font-size:13px;line-height:1.5">
+            <span style="color:#64748b">${i + 1}.</span>
+            <span style="color:${c};font-weight:700">${up ? '▲' : '▼'} ${disp(r.pair)}</span>
+            <span style="color:#94a3b8">· ${strc} pp</span>
+            <span style="color:${gpCol(r.gapChgPct)}">· gap ${gpTxt(r.gapChgPct)}</span>
+            <span style="color:#94a3b8">· struct ${st}</span>
+          </div>`;
+        }).join('');
+        return `<div class="section">
+          <div class="section-label">Top 10 — Price Strength</div>
+          <p style="color:#94a3b8;font-size:12px;margin:0 0 8px">Gap Δ1h (last hour): ${wBadge}</p>
+          ${sRows}
+        </div>`;
+      })()}
       <div class="section">
         <div class="section-label">All tracked pairs — BoS &amp; last-candle status</div>
         <p style="color:#94a3b8;font-size:12px;margin:0 0 10px">H4 BoS now: ${bosPairs.length ? bosPairs.join(', ') : 'none'}. &nbsp;Last candle closed in-trend (no BoS yet): ${closePairs.length ? closePairs.join(', ') : 'none'}.</p>

@@ -42,13 +42,12 @@ const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const parseMs = (v, dflt) => { if (v == null || v === '') return dflt; const t = /^\d+$/.test('' + v) ? parseInt(v, 10) : Date.parse(v); return isNaN(t) ? dflt : t; };
 const clampInt = (v, dflt, lo, hi) => { const n = parseInt(v, 10); return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
 
-module.exports = async function handler(req, res) {
-  cors(res);
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'GET only' });
-  try {
-    const q = req.query || {};
-    const sb = getClient();
+// Compute the full Price-Only Currency Strength payload (the object the GET handler returns). Exported
+// so server-side callers (e.g. the Pair-Performance alert) read the SAME ranked pairScores and the
+// gap-change-over-the-last-hour the page shows. opts carries the same keys as the query (asOf,h,k,...).
+async function computeStrengthData(sb, opts = {}) {
+  {
+    const q = opts || {};
 
     // Anchor the LIVE cutoff to the latest stored M15 close (not the wall clock), so a replay
     // pinned to "latest" computes an identical result to live — same trick as api/inverted-flow.
@@ -70,7 +69,7 @@ module.exports = async function handler(req, res) {
     const { res: r, built, loadedFromCheckpoint } = await resumeToCutoff(sb, { h, K, cutoffMs });
 
     if (!r || !r.history.length) {
-      return res.json({ ok: true, view: 'strength', available: false, reason: built && built.nRejected ? 'no synchronized M15 snapshots at or before this time' : 'no M15 data at or before this time', version: STRENGTH_VERSION, asOfUtc: iso(cutoffMs) });
+      return { ok: true, view: 'strength', available: false, reason: built && built.nRejected ? 'no synchronized M15 snapshots at or before this time' : 'no M15 data at or before this time', version: STRENGTH_VERSION, asOfUtc: iso(cutoffMs) };
     }
 
     const dataMs = r.lastMs;                                  // actual latest completed snapshot used
@@ -166,7 +165,7 @@ module.exports = async function handler(req, res) {
     const behind = Math.max(0, cutoffMs - dataMs);
     const stale = behind > STALE_MS;
 
-    return res.json({
+    return {
       ok: true, view: 'strength', available: true, version: STRENGTH_VERSION,
       requestedAsOf, requestedAsOfUtc: iso(requestedAsOf),
       asOfUtc: iso(cutoffMs), dataMs, dataUtc: iso(dataMs),
@@ -188,10 +187,22 @@ module.exports = async function handler(req, res) {
       },
       disclaimer:
         'Price-only relative currency strength over the most recent ' + K + ' PRICE EVENTS (not a fixed time period). An event is recorded whenever the largest currency-index move since the last event reaches ' + h + ' log-pp; strength = each index now minus its value ' + K + ' events ago. Indices are additive, zero-sum 1/8 log-pp from the earliest common M15 snapshot and accumulate across midnight/weekends with no reset. Elapsed time never affects a score — timestamps only order, synchronize and select the replay moment. "Latest completed M15 data": midpoint closes only, no intrabar path invented. Per-pair break-of-structure badges (H4 over the prior ' + BOS_H4 + ', H1 over the prior ' + BOS_H1 + ', 15M over the prior ' + BOS_M15 + ' completed candles) show ONLY when the break direction matches the pair\'s strength trend. Pairs are RANKED by ' + Math.round(GAP_WEIGHT * 100) + '% currency gap (relative magnitude) + ' + Math.round(STRUCT_WEIGHT * 100) + '% 15M candle structure in the trade direction — body, wicks, candle direction, break-of-structure and net momentum — measured from the point the pair\'s strength direction (buy/sell) last flipped (capped to the last ' + STRUCT_DAYS + ' days). Research / relative-strength only — NO execution, buy/sell signal, probability or profitability claim. UNVALIDATED.',
-    });
+    };
+  }
+}
+
+module.exports = async function handler(req, res) {
+  cors(res);
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'GET') return res.status(405).json({ ok: false, error: 'GET only' });
+  try {
+    const sb = getClient();
+    const out = await computeStrengthData(sb, req.query || {});
+    return res.json(out);
   } catch (e) {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });
   }
 };
 
+module.exports.computeStrengthData = computeStrengthData;
 module.exports.maxDuration = 120;
