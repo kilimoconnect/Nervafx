@@ -139,6 +139,21 @@
   function load(quiet){
     if(!quiet) host.innerHTML='<div class="banner">Loading…</div>';
     _lastLoadMs=Date.now();
+    // Side-by-side view pulls BOTH sources (Pair Performance + Price Strength) in parallel.
+    if(S.view==='participation'){
+      var pA='/api/inverted-flow?view=performance'+(S.asOf?('&asOf='+S.asOf):'');
+      var pB='/api/currency-strength?1=1'+(S.asOf?('&asOf='+S.asOf):'');
+      Promise.all([
+        fetch(pA).then(function(r){return r.json();}).catch(function(e){return {available:false,reason:String(e)};}),
+        fetch(pB).then(function(r){return r.json();}).catch(function(e){return {available:false,reason:String(e)};})
+      ]).then(function(res){
+        S.data={split:true,perf:res[0],strength:res[1]}; S.cursor=null; _lastLoadMs=Date.now();
+        var pv=res[0]&&res[0].version; if(pv){var _vs=document.getElementById('ver'); if(_vs)_vs.textContent=pv;}
+        if(S.asOf==null){ var _dts=document.getElementById('histDt'); if(_dts){ var tA=(res[0]&&res[0].asOfUtc)?Date.parse(res[0].asOfUtc):((res[1]&&res[1].asOfUtc)?Date.parse(res[1].asOfUtc):Date.now()); _dts.value=eatNaive(isFinite(tA)?tA:Date.now()); } }
+        render();
+      }).catch(function(e){ if(!quiet) host.innerHTML='<div class="banner warn">Failed to load: '+e+'</div>'; });
+      return;
+    }
     fetch(apiUrl()).then(function(r){return r.json();}).then(function(j){
       S.data=j; S.cursor=null; _lastLoadMs=Date.now();
       if(j.version){var _v=document.getElementById('ver'); if(_v)_v.textContent=j.version;}
@@ -525,6 +540,70 @@
     }
     tbl.innerHTML=h; host.appendChild(tbl);
     tbl.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
+  }
+
+  // SIDE-BY-SIDE view (replaces the old Participation tab): left column = the tracked pairs from
+  // Pair Performance; right column = the 28 pairs ranked by Price Strength (with in-trend BoS). Both
+  // sources are pulled together in load() and honour the same Replay (EAT) date/time selector.
+  function renderSplit(){
+    var d=S.data||{}; host.innerHTML='';
+    var perf=d.perf||{}, str=d.strength||{};
+    var asOfStamp=(perf.asOfUtc?eatStamp(Date.parse(perf.asOfUtc)):(str.asOfUtc?eatStamp(Date.parse(str.asOfUtc)):'—'));
+    var head=document.createElement('div'); head.className='cmpHead';
+    head.innerHTML='<h3 class="cmpTitle">Side by Side · Pair Performance vs Price Strength</h3>'
+      +'<div class="cmpMeta">left = tracked alert setups (Pair Performance, ranked by H4 structure) · right = price-only currency strength over the most recent K price events, strongest pair first · through '+asOfStamp+(S.asOf?' <b>(replay)</b>':' (live)')+' · research, UNVALIDATED</div>';
+    host.appendChild(head);
+
+    var wrap=document.createElement('div'); wrap.className='splitwrap';
+
+    // -------- LEFT: Pair Performance --------
+    var left=document.createElement('div'); left.className='splitcol pairrank';
+    var prows=(perf&&perf.rows)||[];
+    var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">tracked setups · move since trigger</span></h3>';
+    if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
+    else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
+    else {
+      lh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Dir</th><th class="num">Move&nbsp;%</th><th class="num">Pips</th></tr></thead><tbody>';
+      prows.forEach(function(r,i){
+        var disp=r.pair.replace('_','/');
+        var up=!!r.leanUp;
+        var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
+        var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
+        var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
+        lh+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+disp+'</td>'
+          +'<td><span class="lstag '+(up?'up':'dn')+'">'+(up?'LONG':'SHORT')+'</span></td>'
+          +'<td class="num" style="color:'+col+';font-weight:700">'+pct+'</td>'
+          +'<td class="num" style="color:'+col+'">'+pips+'</td></tr>';
+      });
+      lh+='</tbody></table>';
+    }
+    left.innerHTML=lh;
+
+    // -------- RIGHT: Price Strength --------
+    var right=document.createElement('div'); right.className='splitcol pairrank';
+    var srows=(str&&str.pairScores)?str.pairScores.slice():[];
+    srows.sort(function(a,b){return b.score-a.score;});
+    var BT=(str.meta&&str.meta.bos)||{h4:2,h1:6,m15:24};
+    function badges(bos,trendDir){ if(!bos)return ''; var out='';
+      [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
+    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">Sₐ−B, pp · in-trend BoS (H4·H1·15m)</span></h3>';
+    if(str.available===false){ rh+='<div class="sub">Unavailable: '+esc(str.reason||'no data')+'</div>'; }
+    else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
+    else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
+    else {
+      rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th>BoS</th></tr></thead><tbody>';
+      srows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var bb=badges(r.bos,trendDir);
+        rh+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
+          +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+(up?'+':'')+Number(r.score).toFixed(3)+'</td>'
+          +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td></tr>';
+      });
+      rh+='</tbody></table>';
+    }
+    right.innerHTML=rh;
+
+    wrap.appendChild(left); wrap.appendChild(right); host.appendChild(wrap);
+    // Clicking any pair row deep-links to its single chart (same as the other tables).
+    wrap.querySelectorAll('tr[data-pair]').forEach(function(tr){tr.addEventListener('click',function(){var p=tr.getAttribute('data-pair');S.view='single';S.kind='pair';S.instrument=p;nav({view:null,instrument:p,resolution:S.resolution});});});
   }
 
   // PAIR PERFORMANCE view: pairs that qualified for the alert, tracked from the first trigger in the
@@ -1087,17 +1166,9 @@
     cov.innerHTML=ownHead?'':c;
     // legend
     var leg=document.getElementById('legend');
-    if(S.view==='performance'||S.view==='strength'){
+    if(S.view==='performance'||S.view==='strength'||S.view==='participation'){
       leg.innerHTML='';
       var ftp=document.getElementById('foot'); if(ftp) ftp.innerHTML=''; return;
-    }
-    if(S.view==='participation'){
-      leg.innerHTML='<span class="k"><span class="sw up"></span> participation = Σ gap of qualifying pairs (log bps)</span>'
-        +'<span class="k">0 when none qualify · higher = more/deeper qualifying setups</span>'
-        +'<span class="k">qualifying = active setup, positive gap, daily BoS + H4 (or H4+H1) BoS</span>'
-        +'<span class="k">15M snapshots · select date &amp; time to replay</span>';
-      var ft0=document.getElementById('foot'); if(ft0) ft0.innerHTML='';
-      return;
     }
     var wUnit = S.view==='sim'?'received quote updates':(d&&d.meta&&d.meta.kind==='index'?'constituent basket snapshots':'received '+((d&&d.meta&&d.meta.resolution)||'')+' closes');
     leg.innerHTML='<span class="k"><span class="sw up"></span> up brick</span>'
@@ -1135,7 +1206,7 @@
     // is nothing to set here — the per-currency step is shown on the cards / in the subtitle instead.
     document.getElementById('stepIn').parentElement.style.display = (S.view==='single'&&S.chartType!=='candles'&&S.kind==='pair')?'inline-flex':'none';
     if(S.view==='compare'){ destroyLW(); destroyPLW(); renderCompare(); document.getElementById('replaybar').style.display='none'; }
-    else if(S.view==='participation'){ destroyLW(); renderParticipation(); document.getElementById('replaybar').style.display='none'; }
+    else if(S.view==='participation'){ destroyLW(); destroyPLW(); renderSplit(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='performance'){ destroyLW(); destroyPLW(); renderPerformance(); document.getElementById('replaybar').style.display='none'; }
     else if(S.view==='strength'){ destroyLW(); destroyPLW(); renderStrength(); document.getElementById('replaybar').style.display='none'; }
     else { destroyPLW(); renderSingle(); renderReplay(); }
@@ -1195,7 +1266,7 @@
     if(window.innerWidth===_lastW) return;            // height-only (mobile toolbar) → ignore
     _lastW=window.innerWidth;
     if(_rzT)clearTimeout(_rzT);
-    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='performance')renderPerformance(); else if(S.view==='strength')renderStrength(); else if(S.view==='participation'){ if(PLW&&PLW.resize)PLW.resize(); else renderParticipation(); } /* single: lightweight-charts handles its own resize */ },150);
+    _rzT=setTimeout(function(){ if(S.view==='compare')renderCompare(); else if(S.view==='performance')renderPerformance(); else if(S.view==='strength')renderStrength(); else if(S.view==='participation'){ renderSplit(); } /* single: lightweight-charts handles its own resize */ },150);
   });
 
   buildInstruments();

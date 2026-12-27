@@ -250,6 +250,9 @@
   .strctrl .pos{font-variant-numeric:tabular-nums}
   .strsort{cursor:pointer;user-select:none}.strsort .ar{color:var(--accent);font-weight:800}
   .strnote{font-size:11.5px;color:var(--text-muted);font-style:italic;margin:6px 2px 0}
+  .splitwrap{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+  .splitwrap .splitcol{flex:1 1 360px;min-width:300px}
+  @media(max-width:720px){ .splitwrap{gap:10px} .splitwrap .splitcol{flex:1 1 100%;min-width:0} }
   .ptbl .sbos{display:inline-block;margin-right:5px;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:4px;border:1px solid;vertical-align:middle;white-space:nowrap}
   .ptbl .sbos.up{color:var(--up);border-color:rgba(22,199,132,.6);background:color-mix(in srgb,var(--up) 13%,transparent)}
   .ptbl .sbos.dn{color:var(--dn);border-color:rgba(246,70,93,.6);background:color-mix(in srgb,var(--dn) 13%,transparent)}
@@ -300,7 +303,7 @@
       <button data-view="compare">8-Index Compare</button>
       <button data-view="performance" title="Performance of pairs that qualified for the alert — tracked from first trigger until the direction flips">Pair Performance</button>
       <button data-view="strength" title="Price-only currency strength over the most recent K price events (not a time window) — research, UNVALIDATED">Price Strength</button>
-      <button data-view="participation" title="Sum of gap-since-setup across qualifying pairs — market participation breadth">Participation</button>
+      <button data-view="participation" title="Side by side — tracked Pair Performance setups (left) next to price-only currency strength (right)">Side by Side</button>
     </span>
     <span class="seg" id="chartSeg" title="Switch between Renko bricks and normal candlesticks">
       <button data-chart="renko">Renko</button>
