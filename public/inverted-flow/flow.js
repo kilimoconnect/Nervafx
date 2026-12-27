@@ -566,12 +566,12 @@
     var perfDir={}; prows.forEach(function(r){ perfDir[r.pair]=!!r.leanUp; });
     var strDir={}; srAll.forEach(function(r){ strDir[r.pair]=(Number(r.score)>=0); });
     var matched={}; Object.keys(perfDir).forEach(function(p){ if((p in strDir) && perfDir[p]===strDir[p]) matched[p]=true; });
-    var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">tracked setups · move since trigger</span></h3>';
+    var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">top 10 · tracked setups · move since trigger</span></h3>';
     if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
     else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
     else {
       lh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th>Dir</th><th class="num">Move&nbsp;%</th><th class="num">Pips</th></tr></thead><tbody>';
-      prows.forEach(function(r,i){
+      prows.slice(0,10).forEach(function(r,i){
         var disp=r.pair.replace('_','/');
         var up=!!r.leanUp;
         var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
@@ -595,6 +595,7 @@
     if(S.strSort==='signed') srows.sort(function(a,b){return b.score-a.score;});
     else if(S.strSort==='abs'||!hasRankR) srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
     else srows.sort(function(a,b){return (b.rankScore||0)-(a.rankScore||0);});
+    srows=srows.slice(0,10);   // show only the top 10
     function badges(bos,trendDir){ if(!bos)return ''; var out='';
       [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
     function sGapChg(r){ if(r.gapChgPct==null)return '<span class="mut" style="opacity:.45">—</span>';
@@ -604,7 +605,7 @@
     function sPct(r,up){ if(r.structComp==null)return '<span class="mut" style="opacity:.45">—</span>'; var pct=Math.round(r.structComp*100); var col=up?'var(--up)':'var(--dn)';
       var p=r.structParts||{}; var tip='15M structure in the '+(up?'buy':'sell')+' direction = '+pct+'% over '+(r.structN||0)+' candles'+(r.dirStartUtc?(' since '+eatStamp(Date.parse(r.dirStartUtc))):'')+' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · dir '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
       return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:5px"><b style="color:'+col+'">'+pct+'%</b><span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
-    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">rank = 50% gap + 50% 15M structure · in-trend BoS</span></h3>';
+    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">top 10 · rank = 50% gap + 50% 15M structure · in-trend BoS</span></h3>';
     if(str.available===false){ rh+='<div class="sub">Unavailable: '+esc(str.reason||'no data')+'</div>'; }
     else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
     else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
@@ -1087,9 +1088,10 @@
     if(sortMode==='blend') rows.sort(function(a,b){return (rsMap[b.pair]||0)-(rsMap[a.pair]||0);});
     else if(sortMode==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
     else rows.sort(function(a,b){return b.score-a.score;});
+    var totalRows=rows.length; rows=rows.slice(0,10);   // show only the top 10
     var pr=document.createElement('div'); pr.className='pairrank';
     var arB=sortMode==='blend'?'<span class="ar">▾</span>':'', arAbs=sortMode==='abs'?'<span class="ar">▾</span>':'', arSig=sortMode==='signed'?'<span class="ar">▾</span>':'';
-    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">rank = '+Math.round(RK.gapWeight*100)+'% gap + '+Math.round(RK.structWeight*100)+'% 15M structure (since direction flip, ≤'+RK.structWindowDays+'d) · BoS shown only in-trend · sort:</span>'
+    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">top 10 of '+totalRows+' · rank = '+Math.round(RK.gapWeight*100)+'% gap + '+Math.round(RK.structWeight*100)+'% 15M structure (since direction flip, ≤'+RK.structWindowDays+'d) · BoS shown only in-trend · sort:</span>'
       +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
       +' <span class="flt strsort" data-sort="abs">|gap|'+arAbs+'</span>'
       +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span></h3>';
