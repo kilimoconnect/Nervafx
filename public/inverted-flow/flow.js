@@ -582,7 +582,10 @@
     // -------- RIGHT: Price Strength --------
     var right=document.createElement('div'); right.className='splitcol pairrank';
     var srows=(str&&str.pairScores)?str.pairScores.slice():[];
-    srows.sort(function(a,b){return b.score-a.score;});
+    // Rank by the strength GAP (|magnitude|) — same ordering as the Price Strength tab (honours
+    // its |magnitude|/signed toggle, which defaults to |magnitude|).
+    if(S.strSort==='signed') srows.sort(function(a,b){return b.score-a.score;});
+    else srows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
     var BT=(str.meta&&str.meta.bos)||{h4:2,h1:6,m15:24};
     function badges(bos,trendDir){ if(!bos)return ''; var out='';
       [['H4',bos.h4],['H1',bos.h1],['15m',bos.m15]].forEach(function(x){ if(x[1]&&x[1]===trendDir){ out+='<span class="sbos '+(trendDir==='up'?'up':'dn')+'">'+x[0]+' '+(trendDir==='up'?'▲':'▼')+'</span>'; } }); return out; }
