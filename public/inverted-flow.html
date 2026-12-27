@@ -129,6 +129,14 @@
   .ptbl th,.ptbl td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
   .ptbl th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);font-weight:700}
   .ptbl td.num{text-align:right;font-variant-numeric:tabular-nums}
+  /* Price Strength tab: tighten so all columns (incl. Gap Δ1h–Δ4h) fit with no horizontal scroll */
+  .pstrength{overflow-x:hidden}
+  .pstrength .ptbl{font-size:11px}
+  .pstrength .ptbl th,.pstrength .ptbl td{padding:5px 4px}
+  .pstrength .ptbl th{font-size:9.5px;letter-spacing:.02em}
+  .pstrength .ptbl .sbarwrap{width:26px}
+  .pstrength .ptbl .rankcol{width:12%}
+  .pstrength .ptbl .sbos{margin-right:3px;padding:1px 4px;font-size:8.5px}
   .ptbl tr{cursor:pointer}.ptbl tbody tr:hover{background:rgba(59,130,246,.08)}
   .ptbl .pair{font-weight:700;color:var(--text)}
   .ptbl .s{color:var(--up);font-weight:700}.ptbl .w{color:var(--dn);font-weight:700}

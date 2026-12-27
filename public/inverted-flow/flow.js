@@ -1111,7 +1111,7 @@
     else if(sortMode==='abs') rows.sort(function(a,b){return Math.abs(b.score)-Math.abs(a.score);});
     else rows.sort(function(a,b){return b.score-a.score;});
     var totalRows=rows.length; rows=rows.slice(0,10);   // show only the top 10
-    var pr=document.createElement('div'); pr.className='pairrank';
+    var pr=document.createElement('div'); pr.className='pairrank pstrength';
     var arB=sortMode==='blend'?'<span class="ar">▾</span>':'', arAbs=sortMode==='abs'?'<span class="ar">▾</span>':'', arSig=sortMode==='signed'?'<span class="ar">▾</span>':'';
     var h='<h3>Pair strengths'
       +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
@@ -1119,7 +1119,7 @@
       +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span>'
       +gapTrendBadge(rows.map(function(r){return gcMap[r.pair];}))+'</h3>';
     var gapHdr=GH.map(function(H){return '<th class="num" title="Change in the gap magnitude over the last '+H+(H===1?' hour':' hours')+' — presentation only, not used in ranking">Gap Δ'+H+'h</th>';}).join('');
-    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th>'+gapHdr+'<th>15M struct</th><th>In-trend BoS</th><th style="width:16%">Rank</th></tr></thead><tbody>';
+    h+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength (pp)</th>'+gapHdr+'<th>15M struct</th><th>BoS</th><th class="rankcol">Rank</th></tr></thead><tbody>';
     var rMax=0; rows.forEach(function(r){ var v=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); if(v>rMax)rMax=v; }); if(rMax<=0)rMax=1;
     rows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var rv=hasRank?(rsMap[r.pair]||0):Math.abs(r.score); var w=Math.max(3,Math.round(rv/rMax*100)); var bb=bosBadges(r.pair,trendDir);
       h+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
