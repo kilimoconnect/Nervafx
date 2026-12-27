@@ -550,8 +550,7 @@
     var perf=d.perf||{}, str=d.strength||{};
     var asOfStamp=(perf.asOfUtc?eatStamp(Date.parse(perf.asOfUtc)):(str.asOfUtc?eatStamp(Date.parse(str.asOfUtc)):'—'));
     var head=document.createElement('div'); head.className='cmpHead';
-    head.innerHTML='<h3 class="cmpTitle">Side by Side · Pair Performance vs Price Strength</h3>'
-      +'<div class="cmpMeta">left = tracked alert setups (Pair Performance, ranked by H4 structure) · right = price-only currency strength over the most recent K price events, strongest pair first · <span class="matchdot">★</span> = a pair in <b>both</b> columns with the <b>same direction</b> (highlighted) · through '+asOfStamp+(S.asOf?' <b>(replay)</b>':' (live)')+' · research, UNVALIDATED</div>';
+    head.innerHTML='<h3 class="cmpTitle">Side by Side · Pair Performance vs Price Strength</h3>';
     host.appendChild(head);
 
     var wrap=document.createElement('div'); wrap.className='splitwrap';
@@ -573,7 +572,7 @@
     var perfDir={}; pTop.forEach(function(r){ perfDir[r.pair]=!!r.leanUp; });
     var strDir={}; srows.forEach(function(r){ strDir[r.pair]=(Number(r.score)>=0); });
     var matched={}; Object.keys(perfDir).forEach(function(p){ if((p in strDir) && perfDir[p]===strDir[p]) matched[p]=true; });
-    var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">top 10 · tracked setups · move since trigger</span></h3>';
+    var lh='<h3>Pair Performance</h3>';
     if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
     else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
     else {
@@ -614,7 +613,7 @@
     function sPct(r,up){ if(r.structComp==null)return '<span class="mut" style="opacity:.45">—</span>'; var pct=Math.round(r.structComp*100); var col=up?'var(--up)':'var(--dn)';
       var p=r.structParts||{}; var tip='15M structure in the '+(up?'buy':'sell')+' direction = '+pct+'% over '+(r.structN||0)+' candles'+(r.dirStartUtc?(' since '+eatStamp(Date.parse(r.dirStartUtc))):'')+' — body '+fPart(p.body)+' · wicks '+fPart(p.wick)+' · dir '+fPart(p.dir)+' · BoS '+(p.bos?'yes':'no')+' · momentum '+fPart(p.momentum);
       return '<span title="'+tip+'" style="display:inline-flex;align-items:center;gap:5px"><b style="color:'+col+'">'+pct+'%</b><span class="sbarwrap"><span class="sbarfill" style="width:'+Math.max(2,pct)+'%;background:'+col+'"></span></span></span>'; }
-    var rh='<h3>Price Strength <span class="mut" style="font-weight:400">top 10 · rank = 50% gap + 50% 15M structure · in-trend BoS</span>'+gapTrendBadge(srows.map(function(r){return r.gapChgPct;}))+'</h3>';
+    var rh='<h3>Price Strength'+gapTrendBadge(srows.map(function(r){return r.gapChgPct;}))+'</h3>';
     if(str.available===false){ rh+='<div class="sub">Unavailable: '+esc(str.reason||'no data')+'</div>'; }
     else if(str.warmup){ rh+='<div class="sub">Warming up — '+(str.m||0)+' of '+(str.K||20)+' price events recorded.</div>'; }
     else if(!srows.length){ rh+='<div class="sub">No strength available yet.</div>'; }
@@ -1110,7 +1109,7 @@
     var totalRows=rows.length; rows=rows.slice(0,10);   // show only the top 10
     var pr=document.createElement('div'); pr.className='pairrank';
     var arB=sortMode==='blend'?'<span class="ar">▾</span>':'', arAbs=sortMode==='abs'?'<span class="ar">▾</span>':'', arSig=sortMode==='signed'?'<span class="ar">▾</span>':'';
-    var h='<h3>Pair strengths <span class="mut" style="font-weight:400">top 10 of '+totalRows+' · rank = '+Math.round(RK.gapWeight*100)+'% gap + '+Math.round(RK.structWeight*100)+'% 15M structure (since direction flip, ≤'+RK.structWindowDays+'d) · BoS shown only in-trend · sort:</span>'
+    var h='<h3>Pair strengths'
       +' <span class="flt strsort" data-sort="blend">blend'+arB+'</span>'
       +' <span class="flt strsort" data-sort="abs">|gap|'+arAbs+'</span>'
       +' <span class="flt strsort" data-sort="signed">signed'+arSig+'</span>'
@@ -1156,9 +1155,6 @@
 
     // ---- playback controls ----
     strControls(d);
-
-    // ---- disclaimer ----
-    var dc=document.createElement('div'); dc.className='strnote'; dc.textContent=d.disclaimer||''; host.appendChild(dc);
   }
 
   function strStopPlay(){ if(S.strPlay){clearInterval(S.strPlay);S.strPlay=null;} }
