@@ -1623,6 +1623,14 @@ function perfTopEmail(data) {
   const disp = (p) => String(p).replace('_', '/');
   const top3 = rows.slice(0, 3);
 
+  // Cross-match with the Price Strength top 10 — same rule as the Side-by-Side page: a tracked pair
+  // that also sits in the strength top 10 with the SAME direction (Performance lean vs sign of the
+  // gap) gets a ★. strengthTop (passed by the alert) is the ranked top-10 Price-Strength board.
+  const strDirByPair = {};
+  ((data && data.strengthTop) || []).forEach((s) => { if (s && s.pair) strDirByPair[s.pair] = (Number(s.score) >= 0); });
+  const isStrMatch = (r) => (r.pair in strDirByPair) && (strDirByPair[r.pair] === !!r.leanUp);
+  const starIf = (r) => isStrMatch(r) ? ' <span title="Also in the Price Strength top 10 with the same direction" style="color:#60a5fa;font-weight:800">★</span>' : '';
+
   // Pips helpers. sincePips(r) = favourable pips since the trigger; deltaPips(r) = pips moved since the
   // LAST email (favPips now − favPips at the last email) when the pair had the SAME trigger then; a pair
   // that is new to the board or has re-triggered since the last email has no comparable delta.
@@ -1718,7 +1726,7 @@ function perfTopEmail(data) {
     return `<div style="background:${bg};border-left:3px solid ${frame};border-radius:6px;padding:11px 14px;margin:7px 0">
       <div style="font-size:15px;font-weight:800;color:${color};line-height:1.35">
         <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
-        ${up ? '▲' : '▼'} ${disp(r.pair)}
+        ${up ? '▲' : '▼'} ${disp(r.pair)}${starIf(r)}
         <span style="color:#94a3b8;font-size:12px;font-weight:700">${up ? 'LONG' : 'SHORT'}</span>${tierChip(r)}
       </div>
       <div style="font-size:12px;color:#94a3b8;margin-top:3px">${r.strong || ''} buy ▸ ${r.weak || ''} sell${elapsed ? ` <span style="color:#475569">·</span> <span style="color:#cbd5e1">${elapsed} elapsed</span>` : ''}</div>
@@ -1755,7 +1763,7 @@ function perfTopEmail(data) {
       <div class="section">
         <div class="section-label">Top 3 now</div>
         ${top3.map((r, i) => { const d = deltaSinceLast(r); const el = _durStr(r.durationMs); return `<div style="padding:7px 0;border-bottom:1px solid rgba(30,41,59,0.6)">
-          <div style="color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)}${el ? ` <span style="color:#94a3b8;font-size:12px;font-weight:600">· ${el} elapsed</span>` : ''}</div>
+          <div style="color:#f1f5f9;font-size:15px;font-weight:700">${i + 1}. ${r.leanUp ? '▲' : '▼'} ${disp(r.pair)}${starIf(r)}${el ? ` <span style="color:#94a3b8;font-size:12px;font-weight:600">· ${el} elapsed</span>` : ''}</div>
           <div style="color:#94a3b8;font-size:12px;font-weight:600;margin-top:2px">net ${r.netBricks == null ? '—' : ((r.netBricks >= 0 ? '+' : '−') + Math.abs(r.netBricks))} <span style="color:#475569">·</span> <span style="color:${col(r.favPips)}">${fp(r.favPips)}</span> since trigger <span style="color:#475569">·</span> <span style="color:${col(d.val)}">${d.val == null ? d.txt : fp(d.val)}</span>${d.val == null ? '' : ' since last email'}</div>
         </div>`; }).join('')}
       </div>
@@ -1788,7 +1796,7 @@ function perfTopEmail(data) {
       })()}
       <div class="section">
         <div class="section-label">All tracked pairs — BoS &amp; last-candle status</div>
-        <p style="color:#94a3b8;font-size:12px;margin:0 0 10px">H4 BoS now: ${bosPairs.length ? bosPairs.join(', ') : 'none'}. &nbsp;Last candle closed in-trend (no BoS yet): ${closePairs.length ? closePairs.join(', ') : 'none'}.</p>
+        <p style="color:#94a3b8;font-size:12px;margin:0 0 10px">H4 BoS now: ${bosPairs.length ? bosPairs.join(', ') : 'none'}. &nbsp;Last candle closed in-trend (no BoS yet): ${closePairs.length ? closePairs.join(', ') : 'none'}.${Object.keys(strDirByPair).length ? ' &nbsp;<span style="color:#60a5fa;font-weight:700">★</span> = also in the Price Strength top 10 (same direction).' : ''}</p>
         ${rowHtml || '<p style="color:#94a3b8">No pair is currently tracked.</p>'}
       </div>
       <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=performance">Open Pair Performance →</a></p>

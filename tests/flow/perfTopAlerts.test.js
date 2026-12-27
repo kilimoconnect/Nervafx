@@ -150,6 +150,26 @@ test('gap-widening gate: ≤69% of top-10 widening → suppressed (no send, no p
   assert.strictEqual(sb._captured.upserts.length, 0, 'state not persisted while suppressed');
 });
 
+test('email ★: a tracked pair in the strength top-10 with the SAME direction is starred', () => {
+  const { perfTopEmail } = require('../../src/emailService');
+  const rows = [
+    mkRow('EUR_AUD', 'strong', { leanUp: false }),  // SHORT
+    mkRow('GBP_USD', 'strong', { leanUp: true }),   // LONG
+    mkRow('USD_CAD', 'strong', { leanUp: false }),  // SHORT
+  ];
+  const strengthTop = [
+    { pair: 'EUR_AUD', score: -0.4 }, // down → matches EUR_AUD SHORT ⇒ ★
+    { pair: 'GBP_USD', score: -0.3 }, // down → GBP_USD is LONG ⇒ NO ★ (opposite)
+    { pair: 'NZD_USD', score: 0.2 },  // not tracked
+  ];
+  const html = perfTopEmail({ asOfUtc: '2026-12-25T01:00:00Z', rows, prevTop: [], prevByPair: {}, event: 'change', strengthTop, widening: { inc: 8, n: 10, frac: 0.8, met: true } }).html;
+  const near = (pair) => { const i = html.indexOf(pair.replace('_', '/')); return html.slice(i, i + 220).includes('★'); };
+  assert.ok(near('EUR_AUD'), 'EUR_AUD matches direction → starred');
+  assert.ok(!near('GBP_USD'), 'GBP_USD is opposite direction → not starred');
+  assert.ok(!near('USD_CAD'), 'USD_CAD not in strength top-10 → not starred');
+  assert.ok(html.includes('also in the Price Strength top 10'), 'star legend present');
+});
+
 test('gap-widening gate: >69% widening → gate open, email sent with the top-10 strength list', async () => {
   sentCount = 0; lastTemplate = null;
   FAKE_STR = strBoard(8); // 8/10 = 80% > 69%
