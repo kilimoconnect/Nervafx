@@ -551,7 +551,7 @@
     var asOfStamp=(perf.asOfUtc?eatStamp(Date.parse(perf.asOfUtc)):(str.asOfUtc?eatStamp(Date.parse(str.asOfUtc)):'—'));
     var head=document.createElement('div'); head.className='cmpHead';
     head.innerHTML='<h3 class="cmpTitle">Side by Side · Pair Performance vs Price Strength</h3>'
-      +'<div class="cmpMeta">left = tracked alert setups (Pair Performance, ranked by H4 structure) · right = price-only currency strength over the most recent K price events, strongest pair first · through '+asOfStamp+(S.asOf?' <b>(replay)</b>':' (live)')+' · research, UNVALIDATED</div>';
+      +'<div class="cmpMeta">left = tracked alert setups (Pair Performance, ranked by H4 structure) · right = price-only currency strength over the most recent K price events, strongest pair first · <span class="matchdot">★</span> = a pair in <b>both</b> columns with the <b>same direction</b> (highlighted) · through '+asOfStamp+(S.asOf?' <b>(replay)</b>':' (live)')+' · research, UNVALIDATED</div>';
     host.appendChild(head);
 
     var wrap=document.createElement('div'); wrap.className='splitwrap';
@@ -559,6 +559,13 @@
     // -------- LEFT: Pair Performance --------
     var left=document.createElement('div'); left.className='splitcol pairrank';
     var prows=(perf&&perf.rows)||[];
+    // Cross-match: a pair that appears in BOTH columns AND agrees on direction gets highlighted.
+    // Performance direction = its lean (LONG=up); Price Strength direction = sign of the gap
+    // (positive=up/buy, negative=down/sell). Opposite-direction duplicates are NOT highlighted.
+    var srAll=(str&&str.pairScores)||[];
+    var perfDir={}; prows.forEach(function(r){ perfDir[r.pair]=!!r.leanUp; });
+    var strDir={}; srAll.forEach(function(r){ strDir[r.pair]=(Number(r.score)>=0); });
+    var matched={}; Object.keys(perfDir).forEach(function(p){ if((p in strDir) && perfDir[p]===strDir[p]) matched[p]=true; });
     var lh='<h3>Pair Performance <span class="mut" style="font-weight:400">tracked setups · move since trigger</span></h3>';
     if(perf.available===false){ lh+='<div class="sub">Unavailable: '+esc(perf.reason||'no data')+'</div>'; }
     else if(!prows.length){ lh+='<div class="sub">No pair is currently being tracked — none has qualified in its current direction, or every setup has since flipped.</div>'; }
@@ -570,7 +577,7 @@
         var pos=(r.favPct||0)>=0, col=pos?'var(--up)':'var(--dn)';
         var pct=(pos?'+':'')+Number(r.favPct||0).toFixed(3)+'%';
         var pips=(((r.favPips||0)>=0)?'+':'')+Number(r.favPips||0).toFixed(1);
-        lh+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+disp+'</td>'
+        lh+='<tr data-pair="'+r.pair+'"'+(matched[r.pair]?' class="matchrow"':'')+'><td class="num">'+(i+1)+'</td><td class="pair">'+disp+(matched[r.pair]?' <span class="matchdot" title="Also in Price Strength with the same direction">★</span>':'')+'</td>'
           +'<td><span class="lstag '+(up?'up':'dn')+'">'+(up?'LONG':'SHORT')+'</span></td>'
           +'<td class="num" style="color:'+col+';font-weight:700">'+pct+'</td>'
           +'<td class="num" style="color:'+col+'">'+pips+'</td></tr>';
@@ -596,7 +603,7 @@
     else {
       rh+='<table class="ptbl"><thead><tr><th>#</th><th>Pair</th><th class="num">Strength&nbsp;(pp)</th><th>BoS</th></tr></thead><tbody>';
       srows.forEach(function(r,i){ var up=r.score>=0; var trendDir=up?'up':'down'; var bb=badges(r.bos,trendDir);
-        rh+='<tr data-pair="'+r.pair+'"><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+'</td>'
+        rh+='<tr data-pair="'+r.pair+'"'+(matched[r.pair]?' class="matchrow"':'')+'><td class="num">'+(i+1)+'</td><td class="pair">'+r.pair.replace('_','/')+(matched[r.pair]?' <span class="matchdot" title="Also in Pair Performance with the same direction">★</span>':'')+'</td>'
           +'<td class="num" style="color:'+(up?'var(--up)':'var(--dn)')+';font-weight:700">'+(up?'+':'')+Number(r.score).toFixed(3)+'</td>'
           +'<td>'+(bb||'<span class="mut" style="opacity:.45">—</span>')+'</td></tr>';
       });
