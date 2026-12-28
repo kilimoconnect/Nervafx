@@ -174,6 +174,17 @@ module.exports = async function handler(req, res) {
     console.error('[BT-SYNC] perf-top alerts error:', (e && e.message) || e);
   }
 
+  // Price-Strength #1 (top pair) CHANGE / NEW-MAX email alert — same trigger, de-duped via
+  // flow_strength_top_state. Always non-fatal: an alert failure must never affect the candle sync.
+  let strengthAlerts = null;
+  try {
+    const { runStrengthTopAlerts } = require('../src/strengthTopAlerts');
+    strengthAlerts = await runStrengthTopAlerts(sb, { source: 'candle-sync' });
+  } catch (e) {
+    strengthAlerts = { ok: false, error: String((e && e.message) || e) };
+    console.error('[BT-SYNC] strength-top alerts error:', (e && e.message) || e);
+  }
+
   // Append the persisted continuous inverted-flow index (sql/037) — the project uses the external
   // cron-job.org heartbeat, not Vercel native cron, so the store must advance here, not from its own
   // (never-firing) cron. Cheap: a couple of new bars per tick, carried forward-only steps (no H1 reload).
@@ -239,6 +250,7 @@ module.exports = async function handler(req, res) {
     elapsed: `${elapsed}s`,
     details: log,
     perfAlerts,
+    strengthAlerts,
     flowIndex,
   });
 };

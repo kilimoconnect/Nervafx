@@ -1804,11 +1804,93 @@ function perfTopEmail(data) {
   };
 }
 
+// Price-Strength #1 (top pair) alert email. Two events share this template: the #1 pair CHANGED, or
+// the current #1 pair made a NEW MAXIMUM in favourable pips since it became #1. data:
+//   { asOfUtc, event:'change'|'newmax', top1, dir:'up'|'down', score, bos:{h4,h1,m15}, bosCombo,
+//     prevTop1, favPips, entryUtc, widening:{inc,n,frac,met}, strengthTop:[{pair,score,gapChgPct,structComp}] }
+function strengthTopEmail(data) {
+  const disp = (p) => String(p).replace('_', '/');
+  const up = data.dir === 'up';
+  const color = up ? '#22c55e' : '#ef4444';
+  const arrow = up ? '▲' : '▼';
+  const side = up ? 'LONG' : 'SHORT';
+  const isNewMax = data.event === 'newmax';
+  const fp = (x) => (x == null || !isFinite(x)) ? '—' : ((x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1) + 'p');
+  const fpCol = (x) => (x == null || !isFinite(x)) ? '#94a3b8' : (x >= 0 ? '#22c55e' : '#ef4444');
+
+  const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
+  const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
+  const subject = isNewMax
+    ? `NervaFX — #1 new max: ${disp(data.top1)} ${fp(data.favPips)} · ${_eatHm} EAT`
+    : `NervaFX — Price Strength #1: ${disp(data.top1)} ${arrow} · ${_eatHm} EAT`;
+  const heading = isNewMax ? 'Price Strength — #1 new maximum ⤒' : 'Price Strength — new #1 pair';
+  const subLine = isNewMax
+    ? `${_fmtEat(data.asOfUtc)} · ${disp(data.top1)} made a new peak since it became #1${data.entryUtc ? ` (${_fmtEat(data.entryUtc)})` : ''}`
+    : `${_fmtEat(data.asOfUtc)} · a new pair took the top rank${data.prevTop1 ? ` · was: ${disp(data.prevTop1)}` : ''}`;
+
+  // BoS confluence that qualified the #1 pair (M15 + H4/H1).
+  const comboBadge = data.bosCombo
+    ? `<span style="display:inline-block;white-space:nowrap;color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:8px">BoS ${data.bosCombo} ${arrow}</span>`
+    : '';
+  const strc = (Number(data.score) >= 0 ? '+' : '') + Number(data.score).toFixed(3);
+
+  // Widening gate badge (shared with the perf alert).
+  const w = data.widening || {};
+  const wBadge = w.met
+    ? `<span style="color:#22c55e;font-weight:700">▲ ${w.inc}/${w.n} gaps widening · ${Math.round((w.frac || 0) * 100)}%</span>`
+    : `<span style="color:#ef4444;font-weight:700">⛔ only ${w.inc}/${w.n} widening · ${Math.round((w.frac || 0) * 100)}%</span>`;
+
+  // Top-10 Price Strength list (same compact style as the perf alert's strength block).
+  const stop = data.strengthTop || [];
+  const gpTxt = (x) => (x == null || !isFinite(x)) ? '—' : ((x > 0 ? '▲ +' : (x < 0 ? '▼ ' : '')) + Number(x).toFixed(0) + '%');
+  const gpCol = (x) => (x == null || !isFinite(x)) ? '#94a3b8' : (x > 0 ? '#22c55e' : (x < 0 ? '#ef4444' : '#94a3b8'));
+  const sRows = stop.map((r, i) => {
+    const rup = Number(r.score) >= 0; const c = rup ? '#22c55e' : '#ef4444';
+    const rs = (Number(r.score) >= 0 ? '+' : '') + Number(r.score).toFixed(3);
+    const str = (r.structComp == null) ? '—' : Math.round(r.structComp * 100) + '%';
+    const mark = (i === 0) ? ' <span style="color:#f4d03f;font-weight:800">#1</span>' : '';
+    return `<div style="padding:5px 0;border-bottom:1px solid rgba(30,41,59,0.6);font-size:13px;line-height:1.5">
+      <span style="color:#64748b">${i + 1}.</span>
+      <span style="color:${c};font-weight:700">${rup ? '▲' : '▼'} ${disp(r.pair)}</span>${mark}
+      <span style="color:#94a3b8">· ${rs} pp</span>
+      <span style="color:${gpCol(r.gapChgPct)}">· gap ${gpTxt(r.gapChgPct)}</span>
+      <span style="color:#94a3b8">· struct ${str}</span>
+    </div>`;
+  }).join('');
+
+  return {
+    subject,
+    html: baseLayout(`
+      <h2>${heading}</h2>
+      <p class="sub">${subLine}</p>
+      <div class="section">
+        <div style="background:rgba(148,163,184,0.10);border-left:3px solid ${color};border-radius:6px;padding:12px 14px;margin:4px 0">
+          <div style="font-size:16px;font-weight:800;color:${color};line-height:1.35">
+            ${arrow} ${disp(data.top1)}
+            <span style="color:#94a3b8;font-size:12px;font-weight:700">${side}</span>${comboBadge}
+          </div>
+          <div style="margin-top:7px;font-size:13px;line-height:1.6">
+            <div><span style="color:#64748b">gap/score </span><span style="color:#e2e8f0;font-weight:700">${strc} pp</span></div>
+            <div><span style="color:#64748b">favourable since #1 </span><span style="color:${fpCol(data.favPips)};font-weight:700">${fp(data.favPips)}</span>${isNewMax ? ' <span style="color:#22c55e;font-weight:700">⤒ new max</span>' : ''}</div>
+          </div>
+        </div>
+      </div>
+      <div class="section">
+        <div class="section-label">Top 10 — Price Strength</div>
+        <p style="color:#94a3b8;font-size:12px;margin:0 0 8px">Gap Δ1h (last hour): ${wBadge}</p>
+        ${sRows || '<p style="color:#94a3b8">No pairs.</p>'}
+      </div>
+      <p style="text-align:center;margin:24px 0"><a class="cta" href="https://nervafx.com/inverted-flow?view=strength">Open Price Strength →</a></p>
+    `),
+  };
+}
+
 module.exports = {
   sendEmail,
   sendBulk,
   baseLayout,
   perfTopEmail,
+  strengthTopEmail,
   bosAlertEmail,
   directionShiftEmail,
   confirmationEmail,

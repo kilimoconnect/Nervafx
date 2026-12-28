@@ -27,6 +27,7 @@ const { calculateLatestVolumeAnalysis } = require('../src/volumeAnalysis');
 const { calculateFlowPerformance }     = require('../src/flowPerformance');
 const { storeStructureSnapshots }      = require('../src/structureSnapshot');
 const { runPerfTopAlerts }             = require('../src/perfTopAlerts');
+const { runStrengthTopAlerts }         = require('../src/strengthTopAlerts');
 const { runFlowIndexAdvance }          = require('../src/flowIndexAdvance');
 
 const ADMIN_ID = '140f3854-2c85-488c-8e0a-0f965d562654';
@@ -410,6 +411,9 @@ module.exports = async function handler(req, res) {
   // of the top-3 pairs changes; de-duped via flow_perf_top_state, writes a flow_perf_alert_runs
   // heartbeat each run, and step() isolates any failure from the pipeline.
   await step('perf_top_alerts',  () => runPerfTopAlerts(sb, { source: 'run-pipeline' }));
+  // Price-Strength #1 (top pair) CHANGE / NEW-MAX email alert — de-duped via flow_strength_top_state,
+  // writes a flow_strength_alert_runs heartbeat; step() isolates any failure from the pipeline.
+  await step('strength_top_alerts', () => runStrengthTopAlerts(sb, { source: 'run-pipeline' }));
   // Append the persisted continuous inverted-flow index (sql/037) on the SAME trigger — this pipeline is
   // what actually runs (the Vercel crons don't), and the candles step above has already synced the latest
   // bars, so the store stays current here. Append-only (no-ops on an empty cursor), carried forward-only
