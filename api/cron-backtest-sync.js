@@ -174,7 +174,7 @@ module.exports = async function handler(req, res) {
     console.error('[BT-SYNC] perf-top alerts error:', (e && e.message) || e);
   }
 
-  // Price-Strength #1 (top pair) CHANGE / NEW-MAX email alert — same trigger, de-duped via
+  // Price-Strength TOP-3 CHANGE / NEW-MAX email alert — same trigger, de-duped via
   // flow_strength_top_state. Always non-fatal: an alert failure must never affect the candle sync.
   let strengthAlerts = null;
   try {

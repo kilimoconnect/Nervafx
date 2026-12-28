@@ -411,7 +411,7 @@ module.exports = async function handler(req, res) {
   // of the top-3 pairs changes; de-duped via flow_perf_top_state, writes a flow_perf_alert_runs
   // heartbeat each run, and step() isolates any failure from the pipeline.
   await step('perf_top_alerts',  () => runPerfTopAlerts(sb, { source: 'run-pipeline' }));
-  // Price-Strength #1 (top pair) CHANGE / NEW-MAX email alert — de-duped via flow_strength_top_state,
+  // Price-Strength TOP-3 CHANGE / NEW-MAX email alert — de-duped via flow_strength_top_state,
   // writes a flow_strength_alert_runs heartbeat; step() isolates any failure from the pipeline.
   await step('strength_top_alerts', () => runStrengthTopAlerts(sb, { source: 'run-pipeline' }));
   // Append the persisted continuous inverted-flow index (sql/037) on the SAME trigger — this pipeline is

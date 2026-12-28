@@ -1,11 +1,12 @@
 'use strict';
 
 /**
- * GET /api/cron-strength-alerts — trigger for the Price-Strength #1 (top pair) email alert.
+ * GET /api/cron-strength-alerts — trigger for the Price-Strength TOP-3 email alert.
  *
  * The alert also runs from the main pipeline (run-pipeline), candle-sync and the GHA updater; the
- * flow_strength_top_state table de-dups, so this extra trigger only ever sends when the #1 pair changes
- * or the current #1 makes a new maximum in favourable pips. Mainly here for manual dry/force testing.
+ * flow_strength_top_state table de-dups, so this extra trigger only ever sends when the top-3 set
+ * changes or a top-3 pair makes a new maximum in favourable pips. Mainly here for manual dry/force
+ * testing.
  *
  * Auth: Vercel Cron header or CRON_SECRET bearer token.
  * Query: ?dry=1 compute only (no send, no log); ?asOf=<ms|ISO> replay a past cutoff; ?force=1 send even

@@ -1804,35 +1804,53 @@ function perfTopEmail(data) {
   };
 }
 
-// Price-Strength #1 (top pair) alert email. Two events share this template: the #1 pair CHANGED, or
-// the current #1 pair made a NEW MAXIMUM in favourable pips since it became #1. data:
-//   { asOfUtc, event:'change'|'newmax', top1, dir:'up'|'down', score, bos:{h4,h1,m15}, bosCombo,
-//     prevTop1, favPips, entryUtc, widening:{inc,n,frac,met}, strengthTop:[{pair,score,gapChgPct,structComp}] }
+// Price-Strength TOP-3 alert email. Two events share this template: the top-3 SET CHANGED, or a current
+// top-3 pair made a NEW MAXIMUM in favourable pips since it entered the top-3. data:
+//   { asOfUtc, event:'change'|'newmax', prevTop:[pairs],
+//     top3:[{pair,dir:'up'|'down',score,favPips,bosCombo,isNewMax}],
+//     widening:{inc,n,frac,met}, strengthTop:[{pair,score,gapChgPct,structComp}] }
 function strengthTopEmail(data) {
   const disp = (p) => String(p).replace('_', '/');
-  const up = data.dir === 'up';
-  const color = up ? '#22c55e' : '#ef4444';
-  const arrow = up ? '▲' : '▼';
-  const side = up ? 'LONG' : 'SHORT';
   const isNewMax = data.event === 'newmax';
+  const top3 = data.top3 || [];
   const fp = (x) => (x == null || !isFinite(x)) ? '—' : ((x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1) + 'p');
   const fpCol = (x) => (x == null || !isFinite(x)) ? '#94a3b8' : (x >= 0 ? '#22c55e' : '#ef4444');
 
   const _eat = new Date(new Date(data.asOfUtc).getTime() + 3 * 60 * 60 * 1000);
   const _eatHm = `${String(_eat.getUTCHours()).padStart(2, '0')}:${String(_eat.getUTCMinutes()).padStart(2, '0')}`;
+  const topLabel = top3.map((r) => `${disp(r.pair)} ${r.dir === 'up' ? '▲' : '▼'}`);
+  const nm = top3.filter((r) => r.isNewMax);
+  const nmLabel = nm.map((r) => `${disp(r.pair)} ${fp(r.favPips)}`).join(', ');
   const subject = isNewMax
-    ? `NervaFX — #1 new max: ${disp(data.top1)} ${fp(data.favPips)} · ${_eatHm} EAT`
-    : `NervaFX — Price Strength #1: ${disp(data.top1)} ${arrow} · ${_eatHm} EAT`;
-  const heading = isNewMax ? 'Price Strength — #1 new maximum ⤒' : 'Price Strength — new #1 pair';
+    ? `NervaFX — Strength new max: ${nmLabel || '—'} · ${_eatHm} EAT`
+    : `NervaFX — Price Strength top 3: ${topLabel.join(', ') || '—'} · ${_eatHm} EAT`;
+  const heading = isNewMax ? 'Price Strength — new maximum ⤒' : 'Price Strength — top 3 changed';
   const subLine = isNewMax
-    ? `${_fmtEat(data.asOfUtc)} · ${disp(data.top1)} made a new peak since it became #1${data.entryUtc ? ` (${_fmtEat(data.entryUtc)})` : ''}`
-    : `${_fmtEat(data.asOfUtc)} · a new pair took the top rank${data.prevTop1 ? ` · was: ${disp(data.prevTop1)}` : ''}`;
+    ? `${_fmtEat(data.asOfUtc)} · ${nmLabel} made a new peak since entering the top 3`
+    : `${_fmtEat(data.asOfUtc)} · the top-3 set changed${(data.prevTop && data.prevTop.length) ? ` · was: ${data.prevTop.map(disp).join(', ')}` : ''}`;
 
-  // BoS confluence that qualified the #1 pair (M15 + H4/H1).
-  const comboBadge = data.bosCombo
-    ? `<span style="display:inline-block;white-space:nowrap;color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:8px">BoS ${data.bosCombo} ${arrow}</span>`
-    : '';
-  const strc = (Number(data.score) >= 0 ? '+' : '') + Number(data.score).toFixed(3);
+  // One card per top-3 pair: direction, score, favPips since entry, qualifying BoS combo, new-max mark.
+  const cards = top3.map((r, i) => {
+    const up = r.dir === 'up';
+    const color = up ? '#22c55e' : '#ef4444';
+    const arrow = up ? '▲' : '▼';
+    const side = up ? 'LONG' : 'SHORT';
+    const strc = (Number(r.score) >= 0 ? '+' : '') + Number(r.score).toFixed(3);
+    const comboBadge = r.bosCombo
+      ? `<span style="display:inline-block;white-space:nowrap;color:#60a5fa;background:rgba(59,130,246,0.15);border:1px solid #3b82f6;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:8px">BoS ${r.bosCombo} ${arrow}</span>`
+      : '';
+    return `<div style="background:rgba(148,163,184,0.10);border-left:3px solid ${color};border-radius:6px;padding:11px 14px;margin:7px 0">
+      <div style="font-size:15px;font-weight:800;color:${color};line-height:1.35">
+        <span style="color:#64748b;font-size:12px;font-weight:700">#${i + 1}</span>
+        ${arrow} ${disp(r.pair)}
+        <span style="color:#94a3b8;font-size:12px;font-weight:700">${side}</span>${comboBadge}
+      </div>
+      <div style="margin-top:6px;font-size:13px;line-height:1.6">
+        <div><span style="color:#64748b">gap/score </span><span style="color:#e2e8f0;font-weight:700">${strc} pp</span></div>
+        <div><span style="color:#64748b">favourable since entering top 3 </span><span style="color:${fpCol(r.favPips)};font-weight:700">${fp(r.favPips)}</span>${r.isNewMax ? ' <span style="color:#22c55e;font-weight:700">⤒ new max</span>' : ''}</div>
+      </div>
+    </div>`;
+  }).join('');
 
   // Widening gate badge (shared with the perf alert).
   const w = data.widening || {};
@@ -1848,7 +1866,7 @@ function strengthTopEmail(data) {
     const rup = Number(r.score) >= 0; const c = rup ? '#22c55e' : '#ef4444';
     const rs = (Number(r.score) >= 0 ? '+' : '') + Number(r.score).toFixed(3);
     const str = (r.structComp == null) ? '—' : Math.round(r.structComp * 100) + '%';
-    const mark = (i === 0) ? ' <span style="color:#f4d03f;font-weight:800">#1</span>' : '';
+    const mark = (i < 3) ? ` <span style="color:#f4d03f;font-weight:800">#${i + 1}</span>` : '';
     return `<div style="padding:5px 0;border-bottom:1px solid rgba(30,41,59,0.6);font-size:13px;line-height:1.5">
       <span style="color:#64748b">${i + 1}.</span>
       <span style="color:${c};font-weight:700">${rup ? '▲' : '▼'} ${disp(r.pair)}</span>${mark}
@@ -1864,16 +1882,8 @@ function strengthTopEmail(data) {
       <h2>${heading}</h2>
       <p class="sub">${subLine}</p>
       <div class="section">
-        <div style="background:rgba(148,163,184,0.10);border-left:3px solid ${color};border-radius:6px;padding:12px 14px;margin:4px 0">
-          <div style="font-size:16px;font-weight:800;color:${color};line-height:1.35">
-            ${arrow} ${disp(data.top1)}
-            <span style="color:#94a3b8;font-size:12px;font-weight:700">${side}</span>${comboBadge}
-          </div>
-          <div style="margin-top:7px;font-size:13px;line-height:1.6">
-            <div><span style="color:#64748b">gap/score </span><span style="color:#e2e8f0;font-weight:700">${strc} pp</span></div>
-            <div><span style="color:#64748b">favourable since #1 </span><span style="color:${fpCol(data.favPips)};font-weight:700">${fp(data.favPips)}</span>${isNewMax ? ' <span style="color:#22c55e;font-weight:700">⤒ new max</span>' : ''}</div>
-          </div>
-        </div>
+        <div class="section-label">Top 3 now</div>
+        ${cards || '<p style="color:#94a3b8">No pairs.</p>'}
       </div>
       <div class="section">
         <div class="section-label">Top 10 — Price Strength</div>
