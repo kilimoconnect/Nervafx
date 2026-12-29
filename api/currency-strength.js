@@ -126,12 +126,13 @@ async function computeStrengthData(sb, opts = {}) {
       // own price candles — the gap comes from the zero-sum indices, which aggregate all 28 pairs, so
       // this is a cross-pair strength comparison of how cleanly the gap extends in the trade direction.
       const maxAbsGap = pairs.reduce((mx, r) => Math.max(mx, Math.abs(r.score)), 0) || 1;
+      const histAll = r.history;   // engine snapshot history (r is shadowed by the pair inside forEach)
       pairs.forEach((r) => {
         const dir = r.score >= 0 ? 1 : -1;
         const run = directionRunStart(engineEvents, K, r.base, r.quote);
         const anchorMs = Math.max(run ? run.startMs : structFromMs, structFromMs);
         const gapSeries = [];
-        for (const hstep of r.history) {
+        for (const hstep of histAll) {
           if (hstep.ms < anchorMs || hstep.ms > cutoffMs) continue;
           const g = gapAt(hstep, r.base, r.quote);                  // same rolling-K reference as the live gap
           if (g != null) gapSeries.push(g);
