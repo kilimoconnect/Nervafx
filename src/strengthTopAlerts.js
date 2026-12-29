@@ -12,9 +12,10 @@
  *       starts there; de-duped by the peak last emailed, +1 pip EPS so it can't spam.
  * GATES (both must pass, else NO email and state is NOT persisted — so the event still alerts once it
  * qualifies; force bypasses both): (a) MORE THAN 69% of the top-10 Price-Strength pairs have a widening
- * Gap Δ1h (the same gate as the perf alert); AND (b) at least one of the top-3 pairs has a structure
- * break in its trade direction right now — an M15 BoS AND (an H4 BoS OR an H1 BoS) — using the BoS the
- * Price Strength board already computes (no new BoS).
+ * Gap Δ1h (the same gate as the perf alert); AND (b) at least one of the top-3 pairs has structure
+ * breaks in its trade direction right now on at least TWO of the three timeframes H4/H1/M15 — i.e. any
+ * of H4+M15, H1+M15, H4+H1 or H4+H1+M15 — using the BoS the Price Strength board already computes (no
+ * new BoS).
  *
  * State (sql/040 + sql/041): flow_strength_top_state holds the ordered top-3 set last emailed
  * (top_pairs) and per-pair tracking in snapshot ([{pair,dir,entryPrice,entryUtc,maxFavPips}]);
@@ -183,18 +184,21 @@ async function runStrengthTopAlerts(sb, opts = {}) {
       return finish({ ok: true, asOfUtc, top, prev, changed, newMax, sent: false, widening, reason: 'suppressed: ' + why });
     }
 
-    // 6) BoS GATE — at least one of the top-3 pairs has a structure break in its trade direction NOW: an
-    //    M15 BoS AND (an H4 BoS OR an H1 BoS). Uses the BoS the Price Strength board already computed.
+    // 6) BoS GATE — at least one of the top-3 pairs has structure breaks in its trade direction NOW on at
+    //    least TWO of the three timeframes (H4, H1, M15) — i.e. any of H4+M15, H1+M15, H4+H1 or
+    //    H4+H1+M15. Uses the BoS the Price Strength board already computed.
     const bosOf = (r) => {
       const b = r.bos || {}; const dir = dirOf(r);
-      const m15 = b.m15 === dir, h4 = b.h4 === dir, h1 = b.h1 === dir;
-      if (!(m15 && (h4 || h1))) return null;
-      return (h4 && h1) ? 'H4+H1+M15' : (h4 ? 'H4+M15' : 'H1+M15');
+      const parts = [];
+      if (b.h4 === dir) parts.push('H4');
+      if (b.h1 === dir) parts.push('H1');
+      if (b.m15 === dir) parts.push('M15');
+      return parts.length >= 2 ? parts.join('+') : null;
     };
     const bosByPair = {}; topRows.forEach((r) => { const c = bosOf(r); if (c) bosByPair[r.pair] = c; });
     const topBos = Object.keys(bosByPair).length > 0;
     if (!topBos && !force) {
-      return finish({ ok: true, asOfUtc, top, prev, changed, newMax, sent: false, widening, reason: 'suppressed: no M15+(H4|H1) BoS in top 3' });
+      return finish({ ok: true, asOfUtc, top, prev, changed, newMax, sent: false, widening, reason: 'suppressed: no ≥2-of-3 (H4/H1/M15) BoS in top 3' });
     }
 
     const event = changed ? 'change' : 'newmax';

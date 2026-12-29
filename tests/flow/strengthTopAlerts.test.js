@@ -115,17 +115,26 @@ test('gap-widening gate: ≤69% widening → suppressed (no send, no persist)', 
   assert.strictEqual(sb._captured.upserts.length, 0);
 });
 
-test('BoS gate: no top-3 pair has M15+(H4|H1) → suppressed', async () => {
-  FAKE_STR = strBoard([plain('EUR_USD', 0.5), plain('GBP_USD', 0.45), { pair: 'AUD_USD', score: 0.42, gapChgPct: 5, bos: { h4: 'up', h1: 'up', m15: null } }]);
+test('BoS gate: no top-3 pair has ≥2 of H4/H1/M15 → suppressed', async () => {
+  // Each pair has at most ONE BoS aligned (EUR none, GBP M15 only, AUD H4 only) → gate not met.
+  FAKE_STR = strBoard([plain('EUR_USD', 0.5), { pair: 'GBP_USD', score: 0.45, gapChgPct: 5, bos: { m15: 'up' } }, { pair: 'AUD_USD', score: 0.42, gapChgPct: 5, bos: { h4: 'up' } }]);
   const sb = makeSb({ top_pairs: ['ZZZ_Q', 'YYY_Q', 'XXX_Q'], snapshot: [] });
   const out = await runStrengthTopAlerts(sb, { source: 'test' });
   assert.strictEqual(out.sent, false);
-  assert.match(out.reason, /no M15\+\(H4\|H1\) BoS/);
+  assert.match(out.reason, /no ≥2-of-3 \(H4\/H1\/M15\) BoS/);
   assert.strictEqual(sentCount, 0);
 });
 
 test('BoS gate: one top-3 pair with H1+M15 only (no H4) → sends', async () => {
   FAKE_STR = strBoard([plain('EUR_USD', 0.5), { pair: 'GBP_USD', score: 0.45, gapChgPct: 5, bos: { m15: 'up', h1: 'up' } }, plain('AUD_USD', 0.42)]);
+  const sb = makeSb({ top_pairs: ['ZZZ_Q', 'YYY_Q', 'XXX_Q'], snapshot: [] });
+  const out = await runStrengthTopAlerts(sb, { source: 'test' });
+  assert.strictEqual(out.sent, true);
+  assert.strictEqual(sentCount, 1);
+});
+
+test('BoS gate: one top-3 pair with H4+H1 only (no M15) → sends', async () => {
+  FAKE_STR = strBoard([plain('EUR_USD', 0.5), { pair: 'GBP_USD', score: 0.45, gapChgPct: 5, bos: { h4: 'up', h1: 'up' } }, plain('AUD_USD', 0.42)]);
   const sb = makeSb({ top_pairs: ['ZZZ_Q', 'YYY_Q', 'XXX_Q'], snapshot: [] });
   const out = await runStrengthTopAlerts(sb, { source: 'test' });
   assert.strictEqual(out.sent, true);

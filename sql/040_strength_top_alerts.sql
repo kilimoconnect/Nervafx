@@ -8,8 +8,9 @@
 --       (de-duped against the peak last emailed, so it fires once per new high).
 -- GATES (both must pass, else no email and state is NOT persisted so the event still alerts once it
 -- qualifies): (a) MORE THAN 69% of the top-10 Price-Strength pairs have a widening Gap Δ1h — the same
--- gate as the other alert; AND (b) the #1 pair has a structure break in its trade direction right now:
--- an M15 BoS AND (an H4 BoS OR an H1 BoS). Uses the BoS the Price Strength board already computes.
+-- gate as the other alert; AND (b) at least one of the top-3 pairs has structure breaks in its trade
+-- direction right now on ≥2 of the three timeframes H4/H1/M15 (H4+M15, H1+M15, H4+H1 or H4+H1+M15).
+-- Uses the BoS the Price Strength board already computes.
 --
 -- Two tables, touched ONLY by the service role (the alert cron, using SUPABASE_SERVICE_KEY). RLS is
 -- enabled with no policies, so anon/authenticated clients get nothing while the service role bypasses
