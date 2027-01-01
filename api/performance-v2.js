@@ -22,7 +22,9 @@
 const { getClient, cors } = require('./_db');
 const { buildSnapshots, truncate, process: strProcess, CURRENCIES, PAIRS, M15_MS } = require('../research/strength/engine');
 const { DEFAULT_K, clampH, clampK } = require('../research/strength/config');
-const { loadM15Parallel } = require('../research/comparison/dbload');
+const { loadM15Parallel, loadH1Parallel } = require('../research/comparison/dbload');
+const { aggregateH4, H4_MS } = require('../research/strength/bos');
+const { h4StructureScore } = require('../research/flow/h4structure');
 const { runBlocks } = require('../research/flow/blocks');
 const { pairPip } = require('../research/flow/config');
 const { computePerformanceV2 } = require('../src/performanceV2');
@@ -73,7 +75,13 @@ async function computeV2Data(sb, q = {}) {
 
   // 1) Load M15 for all 28 pairs over the window, build the synchronized snapshot series, run the strength
   //    engine FRESH (retains the full event series for causal normalization), truncated at the cutoff.
-  const candlesByPair = await loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(cutoffMs) }, 8).catch(() => ({}));
+  const H4_SPAN_DAYS = Math.min(windowDays, 30);             // H1→H4 span for current-leg H4 structure
+  const [candlesByPair, h1ByPair] = await Promise.all([
+    loadM15Parallel(sb, PAIRS, { fromIso: iso(fromMs), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+    loadH1Parallel(sb, PAIRS, { fromIso: iso(cutoffMs - H4_SPAN_DAYS * DAY_MS), toIso: iso(cutoffMs) }, 8).catch(() => ({})),
+  ]);
+  const h4ByPair = {};
+  for (const p of PAIRS) h4ByPair[p] = aggregateH4(h1ByPair[p] || []);
   const built = buildSnapshots(candlesByPair);
   const snaps = truncate(built.snapshots, cutoffMs);
   if (!snaps.length) return { ok: true, available: false, reason: 'no synchronized M15 snapshots at or before this time', asOfUtc: iso(cutoffMs) };
@@ -106,11 +114,14 @@ async function computeV2Data(sb, q = {}) {
       const rk = renkoByPair[p];
       const legAnchorMs = rk ? rk.runStartMs : triggerMs;
       const bricks = rk ? rk.blocks.filter((b) => b.ms >= triggerMs).map((b) => b.dir) : [];
+      // Current-leg H4 structure: completed H4 candles since the leg anchor, scored in the trade direction.
+      const h4Leg = (h4ByPair[p] || []).filter((b) => (b.openMs + H4_MS) <= cutoffMs && (b.openMs + H4_MS) > legAnchorMs);
+      const h4LegScore = h4StructureScore(h4Leg, dir > 0, { minCandles: 1 });
       qualified.push({
         pair: p, dir, triggerMs, legAnchorMs,
         closes: closesByPair[p] || [], pip: pairPip(p),
         h4RawTrigger: (r.h4Struct != null ? r.h4Struct : null),   // existing since-trigger H4 structure (−1..1)
-        h4RawLeg: null,                                            // v0.1: leg-H4 provisional (TODO: export h4StructureScore)
+        h4RawLeg: h4LegScore ? h4LegScore.score : null,           // current-leg H4 (null when <1 completed H4 since leg)
         bricks,
       });
     }
@@ -131,7 +142,7 @@ async function computeV2Data(sb, q = {}) {
     meta: {
       kind: 'performance-v2', resolution: 'M15', shadow: true,
       marketEventThresholdPp: h, renkoStepMult: RENKO_STEP_MULT,
-      note: 'Research/shadow. Reads existing engines; does not modify production ranking, alert state, or email. h4 current-leg structure is provisional in v0.1.',
+      note: 'Research/shadow. Reads existing engines; does not modify production ranking, alert state, or email. Current-leg H4 spans the last ' + H4_SPAN_DAYS + 'd of aggregated H4 (legs older than that are truncated).',
       qualifiedVisible: qualified.length, perfReason: perf && perf.reason,
     },
     disclaimer: 'NervaFX Market Imbalance & Pair Performance V2 — RESEARCH / SHADOW / UNVALIDATED. Market strength and pair strength are independent (the pair score is NOT multiplied by the market score). Current directional quality, not accumulated historical pips. Price-event driven, causal, reproducible at any ?asOf. No execution, no buy/sell signal, no probability or profitability claim.',
