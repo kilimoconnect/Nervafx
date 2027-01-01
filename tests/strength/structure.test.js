@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { directionRunStart, candleStructure, seriesStructure, structComponent } = require('../../research/strength/structure');
+const { directionRunStart, candleStructure, structComponent } = require('../../research/strength/structure');
 
 // Build an events array where the EUR/USD pair score flips at a known point.
 // idx carries only the two currencies we score; the reference is K events back.
@@ -58,31 +58,6 @@ test('candleStructure: choppy doji-like candles score near zero', () => {
 test('candleStructure: empty window or zero direction → neutral', () => {
   assert.strictEqual(candleStructure([], +1).raw, 0);
   assert.strictEqual(candleStructure([C(1, 1.01, 0.99, 1.005)], 0).raw, 0);
-});
-
-test('seriesStructure: a gap steadily widening in the buy direction scores high positive', () => {
-  const vals = [0.0, 0.2, 0.5, 0.9, 1.4, 2.0, 2.7, 3.5]; // monotone rising gap
-  const st = seriesStructure(vals, +1, { bosN: 3 });
-  assert.ok(st.raw > 0.6, 'raw should be strongly positive, got ' + st.raw);
-  assert.strictEqual(st.parts.consistency, 1, 'every step in the trade direction');
-  assert.strictEqual(st.parts.bos, 1, 'breaks the prior extreme (continuation)');
-});
-
-test('seriesStructure: the same rising gap scores strongly NEGATIVE for a sell', () => {
-  const vals = [0.0, 0.2, 0.5, 0.9, 1.4, 2.0, 2.7, 3.5];
-  const st = seriesStructure(vals, -1, { bosN: 3 });
-  assert.ok(st.raw < -0.5, 'raw should be strongly negative for a sell, got ' + st.raw);
-});
-
-test('seriesStructure: a choppy flat gap scores near zero', () => {
-  const vals = [1.0, 1.02, 0.98, 1.01, 0.99, 1.02, 0.98, 1.0];
-  const st = seriesStructure(vals, +1, { bosN: 3 });
-  assert.ok(Math.abs(st.raw) < 0.3, 'near-neutral, got ' + st.raw);
-});
-
-test('seriesStructure: too few points or zero direction → neutral', () => {
-  assert.strictEqual(seriesStructure([1.0], +1).raw, 0);
-  assert.strictEqual(seriesStructure([1, 2, 3], 0).raw, 0);
 });
 
 test('structComponent maps [-1,1] → [0,1]', () => {
