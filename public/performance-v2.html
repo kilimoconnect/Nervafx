@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NervaFX — Performance V2 (research · shadow)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="/nervafx-icon.png">
+<link rel="stylesheet" href="/shared/styles.css">
+<script src="/auth-guard.js"></script>
+<style>
+  html,body{overflow-x:hidden}
+  body{font-family:Inter,system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1320px;margin:0 auto;padding:16px}
+  header.app{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px}
+  header.app .logo{font-weight:800;font-size:18px;color:var(--text);letter-spacing:-.01em}
+  header.app .tag{font-size:11px;font-weight:700;color:#f0a;border:1px solid rgba(255,0,170,.4);background:rgba(255,0,170,.08);border-radius:999px;padding:2px 9px}
+  .spacer{flex:1}.mut{color:var(--text-muted)}
+  a.back{font-size:12px;color:var(--text-muted);text-decoration:none;border:1px solid var(--border);border-radius:7px;padding:6px 10px}
+  a.back:hover{color:var(--text)}
+  .disc{font-size:11.5px;color:var(--text-muted);background:var(--bg-card);border:1px solid var(--border);border-left:3px solid #f0a;border-radius:8px;padding:8px 12px;margin:0 0 12px;line-height:1.5}
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:2px 0 14px}
+  .ctl{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
+  .ctl input,.ctl select{font-size:12px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px}
+  .ctl input[type=number]{width:72px}
+  .btn{font-size:12px;font-weight:700;color:var(--text);background:rgba(59,130,246,.22);border:1px solid var(--border);border-radius:8px;padding:7px 14px;cursor:pointer}
+  .btn:hover{background:rgba(59,130,246,.34)}
+  .btn.ghost{background:transparent;color:var(--text-muted)}
+  .grid{display:grid;grid-template-columns:360px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .card h2{font-size:13px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:var(--text-muted);margin:0 0 12px}
+  .mis{display:flex;align-items:baseline;gap:10px}
+  .mis .big{font-size:52px;font-weight:800;letter-spacing:-.03em;line-height:1}
+  .mis .cls{font-size:14px;font-weight:700}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 14px}
+  .chip{font-size:11px;font-weight:700;border:1px solid var(--border);border-radius:999px;padding:3px 10px;color:var(--text-muted)}
+  .chip b{color:var(--text)}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+  .tile{background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:9px;padding:9px 11px}
+  .tile .k{font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em}
+  .tile .v{font-size:19px;font-weight:800;color:var(--text);margin-top:2px}
+  .tile .s{font-size:11px;color:var(--text-muted);margin-top:1px}
+  .ccyrow{display:flex;align-items:center;gap:8px;font-size:12px;margin:3px 0}
+  .ccyrow .lab{width:38px;font-weight:700;color:var(--text)}
+  .ccyrow .barwrap{flex:1;height:14px;position:relative;background:rgba(148,163,184,.08);border-radius:4px;overflow:hidden}
+  .ccyrow .bar{position:absolute;top:0;bottom:0;border-radius:3px}
+  .ccyrow .val{width:54px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text-muted)}
+  .pos{color:var(--up)} .neg{color:var(--dn)}
+  .bpos{background:var(--up)} .bneg{background:var(--dn)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--border);white-space:nowrap}
+  th{font-size:10.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-muted);font-weight:700}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  tr:hover td{background:rgba(148,163,184,.04)}
+  .rank{color:var(--text-muted);font-weight:700}
+  .pair{font-weight:800;color:var(--text)}
+  .dirb{font-size:10px;font-weight:800;border-radius:5px;padding:1px 6px;margin-left:6px}
+  .dirb.buy{color:var(--up);border:1px solid rgba(22,199,132,.4)} .dirb.sell{color:var(--dn);border:1px solid rgba(246,70,93,.4)}
+  .ppsbar{display:inline-block;width:46px;height:6px;border-radius:3px;background:rgba(148,163,184,.14);position:relative;vertical-align:middle;margin-left:8px}
+  .ppsbar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#3b82f6,#19c984)}
+  .conf{font-size:10px;font-weight:700;border-radius:5px;padding:1px 6px}
+  .conf.full{color:var(--up)} .conf.provisional{color:var(--yellow)} .conf.unavailable{color:var(--text-muted);font-style:italic}
+  .comp{font-variant-numeric:tabular-nums}
+  .comp.na{color:var(--text-muted)}
+  .foot{font-size:11.5px;color:var(--text-muted);margin-top:14px;line-height:1.6}
+  .err{color:var(--dn);font-size:13px;padding:14px}
+  .load{color:var(--text-muted);font-size:13px;padding:20px;text-align:center}
+</style>
+</head><body>
+<div class="wrap">
+  <header class="app">
+    <span class="logo">NervaFX</span>
+    <span class="tag">Performance V2 · shadow</span>
+    <span class="spacer"></span>
+    <a class="back" href="/inverted-flow.html">← Flow</a>
+  </header>
+  <div class="disc">
+    <b>Research / shadow / unvalidated.</b> Whole-market imbalance + a composite Pair Performance score, computed from
+    the same price-event strength series as the live app. Market strength and pair strength are <b>independent</b>
+    (a pair score is never multiplied by the market score). This page reads only — it does not change the live ranking,
+    the email alerts, or any stored state. No buy/sell signal, no probability or profitability claim.
+  </div>
+
+  <div class="toolbar">
+    <span class="ctl">As of
+      <input type="datetime-local" id="asOf" title="Leave blank for live (latest close)">
+    </span>
+    <span class="ctl">h(pp) <input type="number" id="h" step="0.01" min="0.02" max="1" placeholder="0.15"></span>
+    <span class="ctl">window(d) <input type="number" id="win" step="5" min="20" max="180" placeholder="60"></span>
+    <button class="btn" id="go">Refresh</button>
+    <button class="btn ghost" id="live">Live</button>
+    <span class="spacer"></span>
+    <span class="ctl mut" id="meta"></span>
+  </div>
+
+  <div id="body"><div class="load">Loading…</div></div>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+(function(){
+  var $=function(s){return document.querySelector(s);};
+  var body=$('#body'), foot=$('#foot'), meta=$('#meta');
+
+  function misColor(intensity){
+    return {extreme:'#f6465d',high:'#f0a',moderate:'#f5c451',quiet:'#9db7e4'}[intensity] || '#9db7e4';
+  }
+  function clsColor(c){
+    return {strong:'#19c984',good:'#58c98a',moderate:'#f5c451',weak:'#f0a',poor:'#f6465d'}[c] || 'var(--text-muted)';
+  }
+  function n0(x){ return x==null?'—':Math.round(x); }
+  function n2(x){ return x==null?'—':(Math.round(x*100)/100); }
+  function pct(x){ return x==null?'—':(Math.round(x)+'%'); }
+
+  function comp(c){
+    if(!c||c.score==null) return '<span class="comp na">—</span>';
+    return '<span class="comp">'+Math.round(c.score)+'</span>';
+  }
+
+  function renderMarket(m){
+    if(!m) return '<div class="card"><h2>Market Imbalance</h2><div class="mut">unavailable</div></div>';
+    var col=misColor(m.intensity);
+    var cons=(m.dispersion&&m.dispersion.contributions)||{};
+    var keys=Object.keys(cons).sort(function(a,b){return cons[b]-cons[a];});
+    var mx=1; keys.forEach(function(k){mx=Math.max(mx,Math.abs(cons[k]));});
+    var bars=keys.map(function(k){
+      var v=cons[k], w=Math.max(2,Math.abs(v)/mx*50);
+      var side=v>=0?('left:50%;width:'+w+'%'):('right:50%;width:'+w+'%');
+      return '<div class="ccyrow"><span class="lab">'+k+'</span>'
+        +'<span class="barwrap"><span class="bar '+(v>=0?'bpos':'bneg')+'" style="'+side+'"></span></span>'
+        +'<span class="val '+(v>=0?'pos':'neg')+'">'+(v>=0?'+':'')+n2(v)+'</span></div>';
+    }).join('');
+    return '<div class="card">'
+      +'<h2>Market Imbalance</h2>'
+      +'<div class="mis"><span class="big" style="color:'+col+'">'+n0(m.mis)+'</span>'
+        +'<span class="cls" style="color:'+col+'">'+(m.misClassification||'')+'</span></div>'
+      +'<div class="chips">'
+        +'<span class="chip">regime <b>'+(m.regime||'—')+'</b></span>'
+        +'<span class="chip">intensity <b>'+(m.intensity||'—')+'</b></span>'
+        +'<span class="chip">direction <b>'+((m.expansion&&m.expansion.direction)||'—')+'</b></span>'
+      +'</div>'
+      +'<div class="tiles">'
+        +'<div class="tile"><div class="k">Breadth</div><div class="v">'+pct(m.breadth&&m.breadth.marketBreadthPct)+'</div><div class="s">'+((m.breadth&&m.breadth.classification)||'')+'</div></div>'
+        +'<div class="tile"><div class="k">Efficiency</div><div class="v">'+n0(m.efficiency&&m.efficiency.normalized)+'</div><div class="s">'+((m.efficiency&&m.efficiency.status)||'')+'</div></div>'
+        +'<div class="tile"><div class="k">Expansion</div><div class="v">'+n0(m.expansion&&m.expansion.normalized)+'</div><div class="s">'+((m.expansion&&m.expansion.direction)||'')+'</div></div>'
+        +'<div class="tile"><div class="k">Concentration</div><div class="v">'+n2(m.concentration&&m.concentration.hhi)+'</div><div class="s">~'+n2(m.concentration&&m.concentration.effectiveContributors)+' eff · '+((m.concentration&&m.concentration.dominant)||'')+'</div></div>'
+      +'</div>'
+      +'<div class="k" style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em;margin-bottom:6px">Currency strength (zero-sum)</div>'
+      +bars
+      +'</div>';
+  }
+
+  function renderPairs(pairs){
+    if(!pairs||!pairs.length) return '<div class="card"><h2>Pair Performance V2</h2><div class="mut">No qualified pairs at this time.</div></div>';
+    var rows=pairs.map(function(p,i){
+      var c=p.components||{};
+      var cl=clsColor(p.classification);
+      var w=p.pps==null?0:Math.max(3,Math.min(100,p.pps));
+      return '<tr>'
+        +'<td class="rank">'+(i+1)+'</td>'
+        +'<td><span class="pair">'+p.pair+'</span><span class="dirb '+(p.dir>0?'buy':'sell')+'">'+(p.dir>0?'BUY':'SELL')+'</span></td>'
+        +'<td class="num"><b style="color:'+cl+'">'+n0(p.pps)+'</b><span class="ppsbar"><i style="width:'+w+'%"></i></span></td>'
+        +'<td style="color:'+cl+';font-weight:700">'+(p.classification||'—')+'</td>'
+        +'<td><span class="conf '+(p.confidence||'')+'">'+(p.confidence||'—')+'</span></td>'
+        +'<td class="num">'+comp(c.currencyPressure)+'</td>'
+        +'<td class="num">'+comp(c.efficiency)+'</td>'
+        +'<td class="num">'+comp(c.h4)+'</td>'
+        +'<td class="num">'+comp(c.renko)+'</td>'
+        +'<td class="num">'+comp(c.gapExpansion)+'</td>'
+      +'</tr>';
+    }).join('');
+    return '<div class="card"><h2>Pair Performance V2 — ranked by composite score</h2>'
+      +'<table><thead><tr><th>#</th><th>Pair</th><th class="num">PPS</th><th>Class</th><th>Conf</th>'
+      +'<th class="num" title="Currency pressure">CP</th><th class="num" title="Directional efficiency">PE</th>'
+      +'<th class="num" title="H4 structure">H4</th><th class="num" title="Renko continuation">RC</th>'
+      +'<th class="num" title="Gap expansion">GE</th></tr></thead><tbody>'+rows+'</tbody></table>'
+      +'<div style="font-size:11px;color:var(--text-muted);margin-top:8px">PPS = 0.30·CP + 0.25·PE + 0.20·H4 + 0.15·RC + 0.10·GE (renormalized over available components). '
+      +'Provisional = a non-essential component was missing and the weight was redistributed. Accumulated pips are deliberately NOT an input.</div>'
+      +'</div>';
+  }
+
+  function load(){
+    body.innerHTML='<div class="load">Loading…</div>'; foot.innerHTML=''; meta.textContent='';
+    var qs=[];
+    var asOf=$('#asOf').value;
+    if(asOf){ qs.push('asOf='+encodeURIComponent(new Date(asOf).toISOString())); }
+    if($('#h').value) qs.push('h='+encodeURIComponent($('#h').value));
+    if($('#win').value) qs.push('windowDays='+encodeURIComponent($('#win').value));
+    qs.push('cb='+Date.now());
+    fetch('/api/performance-v2?'+qs.join('&')).then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){ body.innerHTML='<div class="err">Error: '+(j.error||j.reason||'unknown')+'</div>'; return; }
+      if(j.available===false){ body.innerHTML='<div class="err">Not available: '+(j.reason||'')+'</div>'; return; }
+      body.innerHTML='<div class="grid">'+renderMarket(j.market)+renderPairs(j.pairs)+'</div>';
+      meta.textContent=(j.live?'LIVE · ':'replay · ')+(j.asOfUtc||'').replace('T',' ').replace(/\..*/,'Z')
+        +' · '+(j.sampleEvents||0)+' events · h='+j.h+' K='+j.K+' · '+j.windowDays+'d';
+      foot.innerHTML='Currency strengths sum to zero by construction (zero-sum 1/8 indices). '
+        +'Market Imbalance Score = 0.35·dispersion + 0.25·breadth + 0.25·expansion + 0.15·efficiency. '
+        +(j.meta&&j.meta.note?('<br>'+j.meta.note):'')
+        +(j.disclaimer?('<br><i>'+j.disclaimer+'</i>'):'');
+    }).catch(function(e){ body.innerHTML='<div class="err">Request failed: '+e+'</div>'; });
+  }
+
+  $('#go').addEventListener('click',load);
+  $('#live').addEventListener('click',function(){ $('#asOf').value=''; load(); });
+  load();
+})();
+</script>
+</body></html>
